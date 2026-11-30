@@ -45,6 +45,8 @@ struct SolverConfig {
     bool strengthen_keep_activity = false;
     bool root_probe = false;
     bool experimental_bva = false;
+    bool bva_multicenter = false;
+    bool fast_core = false;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
     std::uint64_t probe_start = 1000000;

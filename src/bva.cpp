@@ -42,7 +42,8 @@ bool normalize_clause(const std::vector<int>& original, Tail& sorted) {
 BvaResult factor_bounded_bva(
     const Formula& input, std::uint64_t budget, std::uint64_t max_variables,
     const std::function<void(const std::vector<int>&)>& emit,
-    const std::function<bool()>& interrupted) {
+    const std::function<bool()>& interrupted,
+    bool expand_centers) {
     BvaResult result;
     if (input.variables < 0 || input.variables >= std::numeric_limits<int>::max() / 2 ||
         input.clauses.size() > 300000 || !budget || !max_variables || interrupted())
@@ -116,6 +117,33 @@ BvaResult factor_bounded_bva(
             best.potential_savings = saved;
         }
         if (best.tails.size() < 3) break;
+        // Expand the selected rectangle only when every new center has
+        // every selected tail. Charge intersection work to the same budget.
+        // The legacy two-center arm remains exactly available.
+        std::vector<int> selected_centers{best.pair.first, best.pair.second};
+        if (expand_centers) {
+            const auto first = index.find(best.tails.front());
+            for (const auto& entry : first->second) {
+                if (selected_centers.size() >= 16) break;
+                if (result.work >= budget) { exhausted = true; break; }
+                ++result.work;
+                const int center = entry.first;
+                if (std::any_of(selected_centers.begin(), selected_centers.end(),
+                    [center](int lit) { return magnitude(lit) == magnitude(center); })) continue;
+                bool complete = true;
+                for (const auto& tail : best.tails) {
+                    if (result.work >= budget) { exhausted = true; complete = false; break; }
+                    ++result.work;
+                    const auto bucket = index.find(tail);
+                    if (bucket == index.end() || bucket->second.find(center) == bucket->second.end()) {
+                        complete = false; break;
+                    }
+                }
+                if (exhausted) break;
+                if (complete) selected_centers.push_back(center);
+            }
+            if (exhausted) break;
+        }
         const int fresh = working.variables + 1;
         std::vector<std::uint8_t> removed(working.clauses.size(), 0);
         std::uint64_t removed_count = 0;
@@ -123,7 +151,7 @@ BvaResult factor_bounded_bva(
         for (const auto& tail : best.tails) {
             const auto bucket = index.find(tail);
             if (bucket == index.end()) throw std::logic_error("BVA tail vanished");
-            for (int center : {best.pair.first, best.pair.second}) {
+            for (int center : selected_centers) {
                 const auto found = bucket->second.find(center);
                 if (found == bucket->second.end()) throw std::logic_error("BVA center vanished");
                 for (std::size_t id : found->second) {
@@ -135,8 +163,8 @@ BvaResult factor_bounded_bva(
                 }
             }
         }
-        const std::uint64_t added_count = best.tails.size() + 2;
-        std::uint64_t added_literals = 4;
+        const std::uint64_t added_count = best.tails.size() + selected_centers.size();
+        std::uint64_t added_literals = 2 * selected_centers.size();
         for (const auto& tail : best.tails) added_literals += tail.size() + 1;
         if (removed_count <= added_count || removed_literals <= added_literals) break;
 
@@ -144,18 +172,14 @@ BvaResult factor_bounded_bva(
         next.variables = fresh;
         next.clauses.reserve(working.clauses.size() - static_cast<std::size_t>(removed_count)
                              + static_cast<std::size_t>(added_count));
-        for (std::size_t i = 0; i < working.clauses.size(); ++i)
-            if (!removed[i]) next.clauses.push_back(std::move(working.clauses[i]));
-
         // Valid DRAT sequence, pivot FIRST:
-        // (fresh | center_1) and (fresh | center_2) are RAT on a fresh
-        // positive variable. Each (-fresh | tail) is RAT on -fresh, because
-        // the two resolvents are pre-existing (center_i | tail) clauses.
+        // Every (fresh | center_i) is RAT on a fresh positive variable.
+        // Each (-fresh | tail) is RAT on -fresh, because all resolvents
+        // are pre-existing (center_i | tail) clauses.
         // Do not delete those clauses in the verifier proof database.
         std::vector<std::vector<int>> additions;
         additions.reserve(static_cast<std::size_t>(added_count));
-        additions.push_back({fresh, best.pair.first});
-        additions.push_back({fresh, best.pair.second});
+        for (int center : selected_centers) additions.push_back({fresh, center});
         for (const auto& tail : best.tails) {
             std::vector<int> add;
             add.reserve(tail.size() + 1);
@@ -164,7 +188,12 @@ BvaResult factor_bounded_bva(
             additions.push_back(std::move(add));
         }
         if (interrupted()) break;
+        // Commit boundary: no cancellation or fallible allocation after
+        // moving source clauses. If emit throws, no result is returned.
+        // next has reserved its exact final capacity.
         for (const auto& clause : additions) emit(clause);
+        for (std::size_t i = 0; i < working.clauses.size(); ++i)
+            if (!removed[i]) next.clauses.push_back(std::move(working.clauses[i]));
         for (auto& clause : additions) next.clauses.push_back(std::move(clause));
         working = std::move(next);
         result.applied = true;

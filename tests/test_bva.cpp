@@ -154,6 +154,56 @@ int main() {
     assert(long_solve.result == satsolv::SolveResult::Sat);
     assert(long_solve.model.size() == 6 && satisfies(long_tails, long_solve.model));
 
+    // Two disconnected rectangles: interrupt every observable checkpoint.
+    // The returned formula and emitted RAT stream must be an exact prefix
+    // of uninterrupted commits, including cancellation after round one.
+    satsolv::Formula two{10, original.clauses};
+    for (auto clause : original.clauses) {
+        for (int& lit : clause) lit += 5;
+        two.clauses.push_back(std::move(clause));
+    }
+    std::vector<std::vector<int>> one_stream, two_stream;
+    const auto one_round = satsolv::factor_bounded_bva(two, 100000, 1,
+        [&](const auto& c) { one_stream.push_back(c); }, [] { return false; });
+    const auto two_rounds = satsolv::factor_bounded_bva(two, 100000, 2,
+        [&](const auto& c) { two_stream.push_back(c); }, [] { return false; });
+    assert(one_round.variables_added == 1 && two_rounds.variables_added == 2);
+    for (int stop = 1; stop <= 6; ++stop) {
+        int calls = 0;
+        std::vector<std::vector<int>> emitted;
+        const auto got = satsolv::factor_bounded_bva(two, 100000, 2,
+            [&](const auto& c) { emitted.push_back(c); },
+            [&] { return ++calls >= stop; });
+        if (got.variables_added == 0) { assert(!got.applied && emitted.empty()); continue; }
+        const auto& expected = got.variables_added == 1 ? one_round : two_rounds;
+        assert(got.formula.variables == expected.formula.variables);
+        assert(got.formula.clauses == expected.formula.clauses);
+        assert(emitted == (got.variables_added == 1 ? one_stream : two_stream));
+    }
+
+    // Complete 3 x 4 rectangle: one extension replaces all twelve clauses.
+    // Compare every original assignment against existential witnesses.
+    satsolv::Formula wide{7, {}};
+    for (int center = 1; center <= 3; ++center)
+        for (int tail = 4; tail <= 7; ++tail) wide.clauses.push_back({center, tail});
+    std::vector<std::vector<int>> wide_proof;
+    const auto multi = satsolv::factor_bounded_bva(wide, 100000, 1,
+        [&](const auto& c) { wide_proof.push_back(c); }, [] { return false; }, true);
+    assert(multi.variables_added == 1 && multi.clauses_removed == 12);
+    assert(multi.formula.clauses.size() == 7 && multi.literals_saved == 10);
+    assert(wide_proof.size() == 7);
+    for (int i = 0; i < 7; ++i)
+        assert(wide_proof[static_cast<std::size_t>(i)][0] == (i < 3 ? 8 : -8));
+    for (int mask = 0; mask < (1 << 7); ++mask) {
+        const auto values = valuation(7, mask);
+        bool witness = false;
+        for (int x : {-8, 8}) {
+            auto extended = values; extended.push_back(x);
+            witness = witness || satisfies(multi.formula, extended);
+        }
+        assert(satisfies(wide, values) == witness);
+    }
+
     std::cout << "PASS: generalized BVA existential equivalence, RAT order, "
                  "budgets, interruption, model projection and UNSAT\n";
 }
