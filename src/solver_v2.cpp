@@ -2,6 +2,7 @@
 #include "satsolv/bva.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -96,6 +97,8 @@ void Solver::reset(int variables) {
     watches_.assign(static_cast<std::size_t>(2 * variables), {});
     binary_watches_.assign(static_cast<std::size_t>(2 * variables), {});
     assigns_.assign(static_cast<std::size_t>(variables + 1), static_cast<std::int8_t>(-1));
+    literal_values_.clear();
+    if (config_.literal_cache) literal_values_.assign(static_cast<std::size_t>(2 * variables), -1);
     levels_.assign(static_cast<std::size_t>(variables + 1), 0);
     reasons_.assign(static_cast<std::size_t>(variables + 1), -1);
     trail_.clear();
@@ -211,11 +214,16 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
 }
 
 bool Solver::enqueue(int lit, int reason) {
-    const int v = var(lit);
     const int current = value_lit(lit);
     if (current == 1) return true;
     if (current == 0) return false;
+    enqueue_unassigned(lit, reason);
+    return true;
+}
 
+void Solver::enqueue_unassigned(int lit, int reason) {
+    const int v = var(lit);
+    assert(assigns_[static_cast<std::size_t>(v)] < 0);
     if (reason >= 0) {
         Clause& c = clauses_[static_cast<std::size_t>(reason)];
         if (c.deleted) throw std::logic_error("deleted clause used as assignment reason");
@@ -223,20 +231,35 @@ bool Solver::enqueue(int lit, int reason) {
     }
 
     assigns_[static_cast<std::size_t>(v)] = static_cast<std::int8_t>(lit > 0 ? 1 : 0);
+    if (config_.literal_cache) {
+        literal_values_[static_cast<std::size_t>(lit_index(lit))] = 1;
+        literal_values_[static_cast<std::size_t>(lit_index(-lit))] = 0;
+    }
     levels_[static_cast<std::size_t>(v)] = decision_level();
     reasons_[static_cast<std::size_t>(v)] = reason;
     saved_phase_[static_cast<std::size_t>(v)] = assigns_[static_cast<std::size_t>(v)];
     trail_.push_back(lit);
     stats_.max_trail = std::max(stats_.max_trail, trail_.size());
-    return true;
 }
 
 int Solver::propagate() {
+    if (config_.literal_cache) return propagate_impl<false, true, true>();
+    if (config_.fast_bcp) return propagate_impl<false, true, false>();
     return propagate_impl<false>();
 }
 
-template<bool Vivifying> int Solver::propagate_impl() {
+int Solver::propagate_budgeted() {
+    if (config_.literal_cache) return propagate_impl<true, true, true>();
+    if (config_.fast_bcp) return propagate_impl<true, true, false>();
+    return propagate_impl<true>();
+}
+
+template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
     ProfileScope profile(*this, ProfilePhase::Propagation);
+    const auto read_value = [this](int lit) noexcept -> int {
+        if constexpr (Cached) return literal_values_[static_cast<std::size_t>(lit_index(lit))];
+        else return value_lit(lit);
+    };
     [[maybe_unused]] const auto charge = [this]() {
         if (probing_) {
             if (probe_left_ == 0) return false;
@@ -257,9 +280,12 @@ template<bool Vivifying> int Solver::propagate_impl() {
         for (const BinaryWatcher& watcher : binary) {
             if constexpr (Vivifying) { if (!charge()) return -3; }
             // Binary clauses are never reduced; the watcher is the implication.
-            const int value = value_lit(watcher.implied);
+            const int value = read_value(watcher.implied);
             if (value == 0) return watcher.clause;
-            if (value < 0 && !enqueue(watcher.implied, watcher.clause)) return watcher.clause;
+            if (value < 0) {
+                if constexpr (Fast) enqueue_unassigned(watcher.implied, watcher.clause);
+                else if (!enqueue(watcher.implied, watcher.clause)) return watcher.clause;
+            }
         }
 
         auto& ws = watches_[false_index];
@@ -270,7 +296,7 @@ template<bool Vivifying> int Solver::propagate_impl() {
                 if (ws[i].clause == vivify_ignored_) { ++i; continue; }
             }
             if (config_.telemetry) ++stats_.watch_visits;
-            if (value_lit(ws[i].blocker) == 1) {
+            if (read_value(ws[i].blocker) == 1) {
                 if (config_.telemetry) ++stats_.blocker_hits;
                 ++i;
                 continue;
@@ -295,7 +321,8 @@ template<bool Vivifying> int Solver::propagate_impl() {
             const int other_slot = 1 - false_slot;
             const int other_lit = clause_lit(c, static_cast<std::size_t>(other_slot));
             ws[i].blocker = other_lit;
-            if (value_lit(other_lit) == 1) {
+            const int watched_value = read_value(other_lit);
+            if (watched_value == 1) {
                 ++i;
                 continue;
             }
@@ -309,7 +336,7 @@ template<bool Vivifying> int Solver::propagate_impl() {
                 for (std::size_t k = begin; k < end; ++k) {
                     if constexpr (Vivifying) { if (!charge()) { exhausted = true; return; } }
                     const int candidate = clause_lit(c, k);
-                    if (value_lit(candidate) == 0) continue;
+                    if (read_value(candidate) == 0) continue;
 
                     std::swap(clause_lit(c, static_cast<std::size_t>(false_slot)), clause_lit(c, k));
                     c.scan_cursor = static_cast<std::uint32_t>(k + 1 < static_cast<std::size_t>(c.size) ? k + 1 : 2);
@@ -328,9 +355,15 @@ template<bool Vivifying> int Solver::propagate_impl() {
             if constexpr (Vivifying) { if (exhausted) return -3; }
             if (moved) continue;
 
-            const int other_value = value_lit(other_lit);
-            if (other_value == 0) return cid;
-            if (!enqueue(other_lit, cid)) return cid;
+            if constexpr (Fast) {
+                // No assignments change during the replacement scan.
+                if (watched_value == 0) return cid;
+                enqueue_unassigned(other_lit, cid);
+            } else {
+                const int other_value = value_lit(other_lit);
+                if (other_value == 0) return cid;
+                if (!enqueue(other_lit, cid)) return cid;
+            }
             ++i;
         }
 
@@ -368,7 +401,7 @@ int Solver::probe_database(std::uint64_t budget) {
             if (!enqueue(assumption, -1)) throw std::logic_error("invalid probe assumption");
             ++stats_.probe_attempts;
             probing_ = true;
-            conflict = propagate_impl<true>();
+            conflict = propagate_budgeted();
             probing_ = false;
             consequences.clear();
             if (conflict < 0) {
@@ -457,7 +490,7 @@ int Solver::vivify_database(std::uint64_t budget) {
             shortened.push_back(lit);
             if (val == 1) break;
             if (!enqueue(-lit, -1)) throw std::logic_error("vivification assumption conflict");
-            const int conflict = propagate_impl<true>();
+            const int conflict = propagate_budgeted();
             if (conflict == -2 || conflict == -3) { complete = false; break; }
             if (conflict >= 0) break;
         }
@@ -515,6 +548,10 @@ void Solver::cancel_until(int level) {
             --c.reason_refs;
         }
         assigns_[static_cast<std::size_t>(v)] = -1;
+        if (config_.literal_cache) {
+            literal_values_[static_cast<std::size_t>(lit_index(lit))] = -1;
+            literal_values_[static_cast<std::size_t>(lit_index(-lit))] = -1;
+        }
         levels_[static_cast<std::size_t>(v)] = 0;
         reasons_[static_cast<std::size_t>(v)] = -1;
         if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);

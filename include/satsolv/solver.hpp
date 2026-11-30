@@ -56,6 +56,8 @@ struct SolverConfig {
     bool experimental_bva = false;
     bool bva_multicenter = false;
     bool fast_core = false;
+    bool fast_bcp = false;
+    bool literal_cache = false;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
     std::uint64_t probe_start = 1000000;
@@ -189,6 +191,7 @@ private:
     std::vector<std::vector<Watcher>> watches_;
     std::vector<std::vector<BinaryWatcher>> binary_watches_;
     std::vector<std::int8_t> assigns_;
+    std::vector<std::int8_t> literal_values_;
     std::vector<int> levels_;
     std::vector<int> reasons_;
     std::vector<int> trail_;
@@ -260,8 +263,10 @@ private:
     void reset(int variables);
     int add_clause(const std::vector<int>& lits, bool learnt, int lbd = 0);
     bool enqueue(int lit, int reason);
+    void enqueue_unassigned(int lit, int reason);
     int propagate();
-    template<bool Vivifying> int propagate_impl();
+    int propagate_budgeted();
+    template<bool Vivifying, bool Fast = false, bool Cached = false> int propagate_impl();
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
     void cancel_until(int level);

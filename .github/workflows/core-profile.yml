@@ -14,7 +14,28 @@ permissions:
   contents: read
 
 jobs:
+  certify-bcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/bva_check.py --satsolv build/satsolv --drat-trim /tmp/drat-trim-bin --bcp-v4 --cases 80 --output bcp-certification.json
+          python3 -c "import json; d=json.load(open('bcp-certification.json')); assert d['status']=='PASS' and d['certified_observations']==560"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bcp-certification
+          path: bcp-certification.json
+          if-no-files-found: warn
   profile:
+    needs: certify-bcp
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:

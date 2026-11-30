@@ -23,8 +23,11 @@ def main():
     p.add_argument("--drat-trim", type=Path, required=True)
     p.add_argument("--cases", type=int, default=80)
     p.add_argument("--v4", action="store_true", help="certify multi-center and exact core arms")
+    p.add_argument("--bcp-v4", action="store_true", help="also certify exact BCP and literal-cache arms")
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
+    if args.bcp_v4:
+        args.v4 = True
     if args.cases <= 0:
         p.error("--cases must be positive")
     rng = random.Random(0xB1C11A)
@@ -65,6 +68,9 @@ def main():
             if args.v4:
                 arms += (("multicenter", ("--experimental-bva-multicenter",)),
                          ("fast_core", ("--experimental-fast-core",)))
+            if args.bcp_v4:
+                arms += (("fast_bcp", ("--experimental-fast-bcp",)),
+                         ("literal_cache", ("--experimental-literal-cache",)))
             control_identity = None
             for arm, opts in arms:
                 proof = temp / "result.drat"
@@ -92,7 +98,7 @@ def main():
                     verified, details = benchmark.verify_unsat(verifier, cnf, proof, 30)
                 if not verified:
                     raise RuntimeError(f"{index} {arm}: independent verification failed: {details}")
-                if args.v4 and arm in ("control", "fast_core"):
+                if args.v4 and arm in ("control", "fast_core", "fast_bcp", "literal_cache"):
                     identity = (proc.stdout, proof.read_bytes(), tuple(counters[k] for k in
                         ("conflicts", "decisions", "propagations", "restarts")))
                     if arm == "control":
