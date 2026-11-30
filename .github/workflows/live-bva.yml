@@ -1,0 +1,85 @@
+name: Recurring BVA correctness and targeted attribution
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - tools/live_bva_check.py
+      - .github/workflows/live-bva.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  certify-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/live_bva_check.py --satsolv build/satsolv --drat-trim /tmp/drat-trim-bin --output live-certification.json
+          python3 -c "import json; d=json.load(open('live-certification.json')); assert d['status']=='PASS' and d['certified_observations']==243"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-bva-certification
+          path: live-certification.json
+          if-no-files-found: warn
+  screen:
+    needs: certify-live
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [or_randxor_k3_n520_m520.cnf, posixpath__joinrealpath_13.cnf]
+    env:
+      CASE: ${{ matrix.case }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - name: Pin case and exact comparison arms
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          case=next(x for x in full['instances'] if x['name']==os.environ['CASE'])
+          m=Path('live-manifest.json')
+          m.write_text(json.dumps({'count':1,'instances':[case]}))
+          common=['--experimental-target-phases','--search-warmup','1000000']
+          def native(name, extra):
+              return {'name':name,'kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':common+extra}
+          arms=[native('control',[]),native('candidate',['--experimental-inprocess-bva']),native('startup',['--experimental-bva-multicenter']),{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          Path('live-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':1,'arms':arms}))
+          PY
+      - run: python3 tools/fetch_benchmarks.py --manifest live-manifest.json --dest benchmarks/cache
+      - name: Run certified causal screen
+        run: python3 tools/paired_campaign.py --manifest live-manifest.json --config live-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --minimum-solves 0 --output live-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-bva-${{ matrix.case }}
+          path: live-*.json
+          if-no-files-found: warn
+
+# Selected diagnostic cases only. A green diagnostic is not adoption.
