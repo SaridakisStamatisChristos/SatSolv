@@ -70,9 +70,22 @@ bool Solver::timed_out() const {
     return elapsed >= config_.time_limit_seconds;
 }
 
+void Solver::profile_switch(ProfilePhase phase) noexcept {
+    if (!config_.profile_core || phase == profile_phase_) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(now - profile_last_).count();
+    stats_.profile_ns[static_cast<std::size_t>(profile_phase_)] +=
+        static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed));
+    profile_phase_ = phase;
+    profile_last_ = now;
+    ++stats_.profile_clock_switches;
+}
+
 void Solver::reset(int variables) {
     nvars_ = variables;
     stats_ = {};
+    profile_phase_ = ProfilePhase::Setup;
+    if (config_.profile_core) profile_last_ = std::chrono::steady_clock::now();
     clauses_.clear();
     learnt_ids_.clear();
     dead_descriptors_ = 0;
@@ -130,6 +143,7 @@ void Solver::reset(int variables) {
 }
 
 int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
+    ProfileScope profile(*this, ProfilePhase::Insert);
     std::vector<int> normalized;
     const std::vector<int>* source = &input;
 
@@ -222,6 +236,7 @@ int Solver::propagate() {
 }
 
 template<bool Vivifying> int Solver::propagate_impl() {
+    ProfileScope profile(*this, ProfilePhase::Propagation);
     [[maybe_unused]] const auto charge = [this]() {
         if (probing_) {
             if (probe_left_ == 0) return false;
@@ -325,6 +340,7 @@ template<bool Vivifying> int Solver::propagate_impl() {
 }
 
 int Solver::probe_database(std::uint64_t budget) {
+    ProfileScope profile(*this, ProfilePhase::Inprocessing);
     if (decision_level() != 0) throw std::logic_error("probing requires root level");
     if (budget == 0 || nvars_ > 200000 || timed_out()) return timed_out() ? -2 : -1;
     // Propagate root assignments first; otherwise a probe could accidentally
@@ -394,6 +410,7 @@ int Solver::probe_database(std::uint64_t budget) {
 }
 
 int Solver::vivify_database(std::uint64_t budget) {
+    ProfileScope profile(*this, ProfilePhase::Inprocessing);
     if (decision_level() != 0) throw std::logic_error("vivification requires root level");
     if (budget == 0 || nvars_ > 200000 || clauses_.size() > 1000000 || literal_arena_.size() > 4000000 || timed_out())
         return timed_out() ? -2 : -1;
@@ -485,6 +502,7 @@ int Solver::vivify_database(std::uint64_t budget) {
 }
 
 void Solver::cancel_until(int level) {
+    ProfileScope profile(*this, ProfilePhase::Backtrack);
     if (decision_level() <= level) return;
     const std::size_t target = trail_lim_[static_cast<std::size_t>(level)];
     for (std::size_t i = trail_.size(); i > target; --i) {
@@ -508,6 +526,7 @@ void Solver::cancel_until(int level) {
 }
 
 int Solver::pick_branch_lit() {
+    ProfileScope profile(*this, ProfilePhase::Branch);
     while (!order_heap_.empty()) {
         const int v = order_heap_.pop();
         if (assigns_[static_cast<std::size_t>(v)] != -1 || decision_enabled_[static_cast<std::size_t>(v)] == 0) continue;
@@ -521,6 +540,7 @@ int Solver::pick_branch_lit() {
 }
 
 void Solver::capture_target() {
+    ProfileScope profile(*this, ProfilePhase::Heuristics);
     if (trail_.size() <= target_depth_) return;
     // The shared prefix is shortened on every backtrack. Only changed suffixes
     // are copied, avoiding quadratic snapshots on a conflict-free descent.
@@ -534,6 +554,7 @@ void Solver::capture_target() {
 }
 
 void Solver::activate_search() {
+    ProfileScope profile(*this, ProfilePhase::Heuristics);
     if (search_active_) return;
     search_active_ = true; ++stats_.search_activations;
     if (config_.rank_lbd) {
@@ -576,6 +597,7 @@ bool Solver::protected_clause(const Clause& clause) const noexcept {
 }
 
 void Solver::bump_reason_variables(const std::vector<int>& learnt) {
+    ProfileScope profile(*this, ProfilePhase::Heuristics);
     ++reason_bump_epoch_;
     if (reason_bump_epoch_ == 0) {
         std::fill(reason_bump_marks_.begin(), reason_bump_marks_.end(), 0); reason_bump_epoch_ = 1;
@@ -713,6 +735,7 @@ void Solver::minimize_clause(std::vector<int>& clause) {
 }
 
 void Solver::analyze(int conflict_clause, std::vector<int>& learnt, int& backtrack) {
+    ProfileScope profile(*this, ProfilePhase::Analysis);
     learnt.clear();
     learnt.push_back(0);
     analyze_touched_.clear();
@@ -797,6 +820,7 @@ bool Solver::clause_locked(int cid) const noexcept {
 }
 
 void Solver::compact_clause_arena() {
+    ProfileScope profile(*this, ProfilePhase::Compaction);
     if (dead_descriptors_ == 0) return;
     std::vector<int> remap(clauses_.size(), -1);
     std::vector<Clause> compact_clauses;
@@ -835,6 +859,7 @@ void Solver::compact_clause_arena() {
 }
 
 void Solver::reduce_database() {
+    ProfileScope profile(*this, ProfilePhase::Reduction);
     ++stats_.reductions;
     std::vector<int> candidates;
     candidates.reserve(learnt_ids_.size());
@@ -891,6 +916,7 @@ void Solver::reduce_database() {
 
 void Solver::flush_proof() {
     if (proof_buffer_.empty()) return;
+    ProfileScope profile(*this, ProfilePhase::Proof);
     proof_.write(proof_buffer_.data(), static_cast<std::streamsize>(proof_buffer_.size()));
     if (!proof_) throw std::runtime_error("proof output write failed");
     proof_buffer_.clear();
@@ -913,6 +939,7 @@ void Solver::write_binary_literal(int lit) {
 
 void Solver::log_record(const std::vector<int>& clause, bool deletion) {
     if (!proof_enabled_) return;
+    ProfileScope profile(*this, ProfilePhase::Proof);
     append_proof_byte(deletion ? 'd' : 'a');
     for (int lit : clause) write_binary_literal(lit);
     append_proof_byte('\0');
@@ -959,6 +986,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (proof_.is_open()) proof_.close();
     proof_.clear(); proof_enabled_ = false;
     reset(bva_input.variables);
+    if (config_.profile_core) profile_last_ = start_time_;
     stats_.bva_work = factored.work;
     stats_.bva_variables_added = factored.variables_added;
     stats_.bva_clauses_removed = factored.clauses_removed;
@@ -1071,6 +1099,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);
     }
 
+    profile_switch(ProfilePhase::Other);
     SolveOutput output;
     if (root_unsat_) {
         log_empty();
@@ -1182,6 +1211,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         }
     }
 
+    profile_switch(ProfilePhase::Finalization);
     if (output.result == SolveResult::Sat && simplified.applied) extend_model(output.model, simplified.eliminations);
     if (output.result == SolveResult::Sat && eliminated.applied) extend_model(output.model, eliminated.eliminations);
     if (output.result == SolveResult::Sat && congruent.applied) restore_equivalent_model(output.model, congruent.representatives);
@@ -1200,6 +1230,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     }
     stats_.clause_descriptors = clauses_.size();
     stats_.live_clauses = clauses_.size() - dead_descriptors_;
+    profile_switch(ProfilePhase::Other);
     stats_.solve_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count();
     output.stats = stats_;
     return output;
