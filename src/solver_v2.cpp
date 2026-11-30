@@ -125,7 +125,7 @@ void Solver::reset(int variables) {
     probing_ = false; probe_left_ = 0; next_probe_ = config_.probe_start;
     for (int v = 1; v <= variables; ++v) {
         if (config_.seed != 1) saved_phase_[static_cast<std::size_t>(v)] = static_cast<std::int8_t>(seed_hash(heap_rank_[static_cast<std::size_t>(v)]) & 1ULL);
-        order_heap_.update(v);
+        order_heap_.update(v, config_.fast_core);
     }
 }
 
@@ -339,7 +339,7 @@ int Solver::probe_database(std::uint64_t budget) {
         if (assigns_[static_cast<std::size_t>(v)] < 0 && decision_enabled_[static_cast<std::size_t>(v)] != 0)
             candidates.push_back(v);
     }
-    for (int v : candidates) order_heap_.update(v);
+    for (int v : candidates) order_heap_.update(v, config_.fast_core);
     probe_left_ = budget;
     std::vector<int> consequences;
     for (int v : candidates) {
@@ -499,7 +499,7 @@ void Solver::cancel_until(int level) {
         assigns_[static_cast<std::size_t>(v)] = -1;
         levels_[static_cast<std::size_t>(v)] = 0;
         reasons_[static_cast<std::size_t>(v)] = -1;
-        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v);
+        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);
     }
     trail_.resize(target);
     if (config_.target_phases) target_shared_prefix_ = std::min(target_shared_prefix_, target);
@@ -608,7 +608,7 @@ void Solver::rescale_activities() {
 void Solver::bump_variable(int variable) {
     activity_[static_cast<std::size_t>(variable)] += var_inc_;
     if (activity_[static_cast<std::size_t>(variable)] > 1e100) rescale_activities();
-    if (decision_enabled_[static_cast<std::size_t>(variable)] != 0) order_heap_.update(variable);
+    if (decision_enabled_[static_cast<std::size_t>(variable)] != 0) order_heap_.update(variable, config_.fast_core);
     if (config_.telemetry) {
         ++stats_.heap_updates;
         stats_.peak_heap_entries = std::max(stats_.peak_heap_entries, static_cast<std::uint64_t>(order_heap_.size()));
@@ -854,16 +854,25 @@ void Solver::reduce_database() {
     stats_.peak_protected_clauses = std::max(stats_.peak_protected_clauses, protected_count);
     stats_.peak_protected_literals = std::max(stats_.peak_protected_literals, protected_literals);
     stats_.peak_birth_protected_clauses = std::max(stats_.peak_birth_protected_clauses, birth_count);
-    std::sort(candidates.begin(), candidates.end(), [this](int a, int b) {
+    const auto worse = [this](int a, int b) {
         const Clause& ca = clauses_[static_cast<std::size_t>(a)];
         const Clause& cb = clauses_[static_cast<std::size_t>(b)];
         if (ca.lbd != cb.lbd) return ca.lbd > cb.lbd;
         if (ca.activity != cb.activity) return ca.activity < cb.activity;
         if (ca.size != cb.size) return ca.size > cb.size;
         return a < b;
-    });
+    };
+    const auto count = candidates.size() / 2;
+    if (config_.fast_core && count > 0) {
+        const auto middle = candidates.begin() + static_cast<std::ptrdiff_t>(count);
+        std::nth_element(candidates.begin(), middle, candidates.end(), worse);
+        // Preserve the exact deletion set AND DRAT deletion order.
+        std::sort(candidates.begin(), middle, worse);
+    } else if (!config_.fast_core) {
+        std::sort(candidates.begin(), candidates.end(), worse);
+    }
     std::vector<int> deleted;
-    for (std::size_t i = 0; i < candidates.size()/2; ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         Clause& c = clauses_[static_cast<std::size_t>(candidates[i])];
         if (c.reason_refs != 0) throw std::logic_error("attempted deletion of locked reason");
         if (proof_enabled_) {
@@ -944,7 +953,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (config_.experimental_bva) {
         factored = factor_bounded_bva(formula, config_.bva_budget, config_.bva_max_variables,
             [&bva_additions](const std::vector<int>& clause) { bva_additions.push_back(clause); },
-            [this]() { return timed_out(); });
+            [this]() { return timed_out(); }, config_.bva_multicenter);
     }
     const Formula& bva_input = factored.applied ? factored.formula : formula;
     if (proof_.is_open()) proof_.close();
@@ -1059,7 +1068,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (!initial_activity.empty()) activity_.swap(initial_activity);
     order_heap_.reset(activity_, heap_rank_);
     for (int v = 1; v <= nvars_; ++v) {
-        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v);
+        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);
     }
 
     SolveOutput output;

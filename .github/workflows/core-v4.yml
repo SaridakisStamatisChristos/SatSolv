@@ -1,0 +1,98 @@
+name: Core v4 certified performance qualification
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - tools/bva_check.py
+      - .github/workflows/core-v4.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+      - run: |
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/bva_check.py --satsolv build/satsolv --drat-trim /tmp/drat-trim-bin --v4 --cases 80 --output v4-certification.json
+          python3 -c "import json; d=json.load(open('v4-certification.json')); assert d['status']=='PASS' and d['certified_observations']==400"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v4-certification
+          path: v4-certification.json
+          if-no-files-found: warn
+  qualify:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [fast-core, multicenter]
+    env:
+      ARM: ${{ matrix.arm }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - run: python3 tools/fetch_benchmarks.py --manifest benchmarks/competition_manifest.json --dest benchmarks/cache
+      - name: Pin arms before execution
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          manifest=Path('benchmarks/competition_manifest.json')
+          common=['--experimental-target-phases','--search-warmup','1000000']
+          def native(name, extra):
+              return {'name':name,'kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':common+extra}
+          arm=os.environ['ARM']
+          arms=[native('control',[]),native('candidate',['--experimental-fast-core' if arm=='fast-core' else '--experimental-bva-multicenter'])]
+          if arm=='multicenter': arms.append(native('legacy_bva',['--experimental-bva']))
+          arms.append({'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]})
+          Path('v4-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(manifest.read_bytes()).hexdigest(),'instance_count':30,'arms':arms},indent=2))
+          PY
+      - name: Certified paired comparison
+        run: |
+          python3 tools/paired_campaign.py --manifest benchmarks/competition_manifest.json --config v4-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --minimum-solves 10 --output v4-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v4-${{ matrix.arm }}-raw
+          path: v4-*.json
+          if-no-files-found: warn
+      - name: Check causal identity and prespecified performance gate
+        run: |
+          python3 - <<'PY'
+          import json,os
+          d=json.load(open('v4-result.json'))
+          arms=d['pins']['config']['arms']
+          native=[a for a in arms if a['kind']=='satsolv']
+          assert len(d['rows'])==30 and d['certification']['passed']
+          assert len({a['binary_sha256'] for a in native})==1
+          assert len({a['source_commit'] for a in native})==1
+          assert d['paired_numerical_gate'], 'frozen-corpus non-regression failed'
+          print('Numerical non-regression only; independent holdout and replication required.')
+          PY

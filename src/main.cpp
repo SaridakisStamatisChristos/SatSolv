@@ -51,7 +51,9 @@ void usage(std::ostream& os) {
           "  --strengthen-budget <n> maximum structural strengthening work\n"
           "  --strengthen-keep-activity preserve pre-strengthening occurrence priorities\n"
           "  --experimental-root-probe learn bounded watched-propagation implications\n"
-          "  --experimental-bva  bounded binary-clause variable addition (RAT proof)\n"
+          "  --experimental-bva  bounded clause variable addition (RAT proof)\n"
+          "  --experimental-bva-multicenter expand complete BVA rectangles\n"
+          "  --experimental-fast-core exact heap and reduction optimizations\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
           "  --probe-start <n> first probing conflict budget (default: 1000000)\n"
@@ -223,6 +225,8 @@ int main(int argc, char** argv) {
             if (arg == "--strengthen-keep-activity") { config.strengthen_keep_activity = true; continue; }
             if (arg == "--experimental-root-probe") { config.root_probe = true; continue; }
             if (arg == "--experimental-bva") { config.experimental_bva = true; continue; }
+            if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
+            if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-simplify") { config.simplify = true; continue; }
             if (arg == "--experimental-binary-minimize") { config.binary_minimize = true; continue; }
             if (arg == "--experimental-clause-decay") { config.clause_decay = 0.999; continue; }

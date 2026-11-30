@@ -27,6 +27,7 @@ BvaResult factor_bounded_bva(
     std::uint64_t budget,
     std::uint64_t max_variables,
     const std::function<void(const std::vector<int>&)>& emit,
-    const std::function<bool()>& interrupted);
+    const std::function<bool()>& interrupted,
+    bool expand_centers = false);
 
 } // namespace satsolv

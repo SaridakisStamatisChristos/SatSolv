@@ -47,14 +47,20 @@ public:
     }
     bool empty() const noexcept { return heap_.empty(); }
     std::size_t size() const noexcept { return heap_.size(); }
-    void update(int v) {
+    void update(int v, bool fast = false) {
         const auto i = static_cast<std::size_t>(v);
         if (i >= positions_.size()) throw std::logic_error("heap variable out of range");
         if (positions_[i] < 0) {
             positions_[i] = static_cast<int>(heap_.size()); heap_.push_back(v);
         }
         auto p = static_cast<std::size_t>(positions_[i]);
-        up(p); p = static_cast<std::size_t>(positions_[i]); down(p);
+        if (fast) {
+            // A single changed key can violate the heap in only one direction.
+            if (p != 0 && better(heap_[p], heap_[(p - 1) / 2])) up(p);
+            else down(p);
+        } else {
+            up(p); p = static_cast<std::size_t>(positions_[i]); down(p);
+        }
     }
     int pop() {
         if (heap_.empty()) throw std::logic_error("empty branch heap");

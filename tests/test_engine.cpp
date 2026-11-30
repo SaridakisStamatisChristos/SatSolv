@@ -14,22 +14,23 @@ void heap_properties() {
     std::vector<std::uint64_t> ranks(129);
     for (std::size_t v = 0; v < ranks.size(); ++v) ranks[v] = v;
     satsolv::IndexedHeap heap; heap.reset(scores, ranks);
+    satsolv::IndexedHeap fast; fast.reset(scores, ranks);
     std::set<int> present; std::mt19937 rng(7841);
     auto better = [&](int a, int b) { return scores[static_cast<std::size_t>(a)] != scores[static_cast<std::size_t>(b)] ? scores[static_cast<std::size_t>(a)] > scores[static_cast<std::size_t>(b)] : a < b; };
     for (int step = 0; step < 50000; ++step) {
         if (step % 211 == 0) {
             for (auto& s : scores) s *= 0.5;
-            heap.rebuild();
+            heap.rebuild(); fast.rebuild();
         }
         if (!present.empty() && rng()%4U == 0) {
             const int expected = *std::min_element(present.begin(), present.end(), better);
-            assert(heap.pop() == expected); present.erase(expected);
+            assert(heap.pop() == expected); assert(fast.pop() == expected); present.erase(expected);
         } else {
             const int v = static_cast<int>(rng()%128U)+1;
             scores[static_cast<std::size_t>(v)] = static_cast<double>(rng()%101U);
-            heap.update(v); present.insert(v);
+            heap.update(v); fast.update(v, true); present.insert(v);
         }
-        assert(heap.size() == present.size()); assert(heap.size() <= 128);
+        assert(heap.size() == present.size()); assert(fast.size() == present.size()); assert(heap.size() <= 128);
     }
 }
 bool satisfies(const satsolv::Formula& f, const std::vector<int>& m) {
@@ -74,6 +75,15 @@ void deletion_and_compaction() {
     assert(out.stats.descriptor_compactions > 0);
     assert(out.stats.peak_heap_entries <= n);
     assert(out.stats.clause_descriptors < f.clauses.size()+out.stats.learnt_clauses);
+    config.fast_core = true;
+    const auto fast = satsolv::Solver(config).solve(f);
+    assert(fast.result == out.result);
+    assert(fast.stats.conflicts == out.stats.conflicts);
+    assert(fast.stats.decisions == out.stats.decisions);
+    assert(fast.stats.propagations == out.stats.propagations);
+    assert(fast.stats.restarts == out.stats.restarts);
+    assert(fast.stats.deleted_learnt_clauses == out.stats.deleted_learnt_clauses);
+    assert(fast.stats.descriptor_compactions == out.stats.descriptor_compactions);
 }
 void failed_proof_output_is_an_error() {
     if (!std::filesystem::exists("/dev/full")) return;
