@@ -84,6 +84,21 @@ void deletion_and_compaction() {
     assert(fast.stats.restarts == out.stats.restarts);
     assert(fast.stats.deleted_learnt_clauses == out.stats.deleted_learnt_clauses);
     assert(fast.stats.descriptor_compactions == out.stats.descriptor_compactions);
+    config.profile_core = true;
+    const auto profile = satsolv::Solver(config).solve(f);
+    assert(profile.result == fast.result);
+    assert(profile.stats.conflicts == fast.stats.conflicts);
+    assert(profile.stats.decisions == fast.stats.decisions);
+    assert(profile.stats.propagations == fast.stats.propagations);
+    assert(profile.stats.profile_clock_switches > 0);
+    std::uint64_t total = 0;
+    for (auto ns : profile.stats.profile_ns) total += ns;
+    assert(total > 0 && static_cast<double>(total) / 1e9 <= profile.stats.solve_seconds + 0.001);
+    for (auto phase : {satsolv::ProfilePhase::Propagation, satsolv::ProfilePhase::Analysis,
+                       satsolv::ProfilePhase::Reduction, satsolv::ProfilePhase::Compaction})
+        assert(profile.stats.profile_ns[static_cast<std::size_t>(phase)] > 0);
+    assert(fast.stats.profile_clock_switches == 0);
+    for (auto ns : fast.stats.profile_ns) assert(ns == 0);
 }
 void failed_proof_output_is_an_error() {
     if (!std::filesystem::exists("/dev/full")) return;

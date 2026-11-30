@@ -20,6 +20,14 @@
 namespace satsolv {
 
 enum class SolveResult { Sat, Unsat, Unknown };
+enum class ProfilePhase : std::size_t {
+    Setup, Propagation, Analysis, Backtrack, Reduction, Compaction,
+    Branch, Insert, Proof, Inprocessing, Heuristics, Other, Finalization, Count
+};
+inline constexpr std::array<const char*, static_cast<std::size_t>(ProfilePhase::Count)> profile_names{
+    "setup", "propagation", "analysis", "backtrack", "reduction", "compaction",
+    "branch", "insert", "proof", "inprocessing", "heuristics", "other", "finalization"
+};
 
 struct SolverConfig {
     std::uint64_t seed = 1;
@@ -31,6 +39,7 @@ struct SolverConfig {
     bool binary_minimize = false;
     bool simplify = false;
     bool telemetry = false;
+    bool profile_core = false;
     bool congruence = true;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
@@ -66,6 +75,8 @@ struct SolverConfig {
 
 struct SolverStats {
     double solve_seconds = 0.0;
+    std::array<std::uint64_t, static_cast<std::size_t>(ProfilePhase::Count)> profile_ns{};
+    std::uint64_t profile_clock_switches = 0;
     std::uint64_t conflicts = 0;
     std::uint64_t decisions = 0;
     std::uint64_t propagations = 0;
@@ -212,6 +223,22 @@ private:
     bool proof_enabled_ = false;
     bool root_unsat_ = false;
     std::chrono::steady_clock::time_point start_time_{};
+    std::chrono::steady_clock::time_point profile_last_{};
+    ProfilePhase profile_phase_ = ProfilePhase::Setup;
+    void profile_switch(ProfilePhase phase) noexcept;
+    class ProfileScope {
+        Solver* owner_;
+        ProfilePhase previous_;
+    public:
+        ProfileScope(Solver& owner, ProfilePhase phase) noexcept
+            : owner_(owner.config_.profile_core ? &owner : nullptr),
+              previous_(owner.profile_phase_) {
+            if (owner_) owner_->profile_switch(phase);
+        }
+        ~ProfileScope() { if (owner_) owner_->profile_switch(previous_); }
+        ProfileScope(const ProfileScope&) = delete;
+        ProfileScope& operator=(const ProfileScope&) = delete;
+    };
     std::uint64_t restart_index_ = 1;
     std::uint64_t conflicts_since_restart_ = 0;
     std::uint64_t next_restart_ = 100;

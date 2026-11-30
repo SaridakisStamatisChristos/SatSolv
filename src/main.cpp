@@ -71,6 +71,7 @@ void usage(std::ostream& os) {
           "  --no-binary-minimize ablate binary implication minimization\n"
           "  --no-clause-decay    ablate recency-weighted clause activity\n"
           "  --telemetry          count propagation and heap events\n"
+          "  --profile-core       exclusive native phase timings (diagnostic)\n"
           "  --stats              print human-readable statistics\n"
           "  --stats-json <path>  write stable JSON statistics\n"
           "  --version            print version\n"
@@ -166,8 +167,14 @@ void write_stats_json(const std::filesystem::path& path,
         out << (last ? "]\n" : "],\n");
     };
     histogram("birth_lbd_histogram", s.birth_lbd_histogram, false);
-    histogram("reuse_score_histogram", s.reuse_score_histogram, true);
-    out << "}\n";
+    histogram("reuse_score_histogram", s.reuse_score_histogram, false);
+    out << "  \"profile_clock_switches\": " << s.profile_clock_switches << ",\n"
+        << "  \"profile_ns\": {";
+    for (std::size_t i = 0; i < satsolv::profile_names.size(); ++i) {
+        if (i != 0) out << ", ";
+        out << "\"" << satsolv::profile_names[i] << "\": " << s.profile_ns[i];
+    }
+    out << "}\n}\n";
     out.flush();
     if (!out) throw std::runtime_error("stats JSON output failed");
 }
@@ -234,6 +241,7 @@ int main(int argc, char** argv) {
             if (arg == "--no-binary-minimize") { config.binary_minimize = false; continue; }
             if (arg == "--no-clause-decay") { config.clause_decay = 1.0; continue; }
             if (arg == "--telemetry") { config.telemetry = true; continue; }
+            if (arg == "--profile-core") { config.profile_core = true; continue; }
             if (arg == "--stats") { show_stats = true; continue; }
             if (!arg.empty() && arg[0] == '-') throw std::invalid_argument("unknown option: " + arg);
             if (!input.empty()) throw std::invalid_argument("multiple input files supplied");
