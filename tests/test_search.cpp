@@ -107,6 +107,41 @@ struct SolverSearchTestAccess {
         solver.maybe_activate_search(); assert(solver.search_active_ && solver.stats_.search_activations == 1);
     }
 
+    static void live_factoring() {
+        SolverConfig config; config.inprocess_bva = true; config.bva_live_start = 0;
+        config.congruence = false; config.target_phases = true; config.reason_bump = true;
+        Solver solver(config); solver.reset(9);
+        // Persistent root reason and a locked binary must survive the arena rewrite.
+        solver.add_clause({8}, false);
+        solver.add_clause({-8, 9}, false);
+        assert(solver.propagate() == -1 && solver.assigns_[9] == 1);
+        for (int center = 1; center <= 3; ++center)
+            for (int tail = 4; tail <= 7; ++tail)
+                solver.add_clause({center,tail}, center == 3, 2);
+        assert(solver.maybe_factor_live_bva() == -1);
+        assert(solver.stats_.bva_live_commits == 1 && solver.stats_.bva_live_rounds == 1);
+        assert(solver.stats_.bva_live_learnts_removed == 4 && solver.nvars_ == 10);
+        assert(solver.assigns_[9] == 1 && solver.reasons_[9] >= 0);
+        solver.compact_clause_arena();
+        assert(solver.clauses_[static_cast<std::size_t>(solver.reasons_[9])].reason_refs == 1);
+        for (const auto& list : solver.binary_watches_)
+            for (const auto& w : list) assert(!solver.clauses_[static_cast<std::size_t>(w.clause)].deleted);
+        for (int id : solver.learnt_ids_) assert(!solver.clauses_[static_cast<std::size_t>(id)].deleted);
+        assert(solver.target_phase_.size() == 11 && solver.reason_bump_marks_.size() == 11);
+        assert(solver.maybe_factor_live_bva() == -1 && solver.stats_.bva_live_rounds == 1);
+        Formula f{9, {{8}, {-8,9}}};
+        for (int center = 1; center <= 3; ++center)
+            for (int tail = 4; tail <= 7; ++tail) f.clauses.push_back({center,tail});
+        const auto a = solver.solve(f);
+        const auto b = solver.solve(f);
+        assert(a.result == SolveResult::Sat && a.model.size() == 9 && a.model == b.model);
+        assert(a.stats.bva_live_commits == 1 && b.stats.bva_live_commits == 1);
+        solver.config_.bva_live_budget = 1;
+        const auto limited = solver.solve(f);
+        assert(limited.result == SolveResult::Sat && limited.stats.bva_live_commits == 0);
+        assert(limited.stats.bva_live_work <= 1);
+    }
+
     static void root_probing() {
         SolverConfig config; config.root_probe = true; config.probe_start = 0;
         Solver solver(config); solver.reset(4);
@@ -140,6 +175,7 @@ int main() {
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
     satsolv::SolverSearchTestAccess::root_probing();
+    satsolv::SolverSearchTestAccess::live_factoring();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;
     bool rejected = false;
     try { satsolv::Solver solver(config); } catch (const std::invalid_argument&) { rejected = true; }
