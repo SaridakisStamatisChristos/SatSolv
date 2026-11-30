@@ -25,7 +25,9 @@ def main():
             'internal_seconds':8,'outer_seconds':20,'memory_gib':4,'platform':platform.platform(),'arms':{}}
     with tempfile.TemporaryDirectory() as d:
         work=Path(d)
-        arms=[('control',[]),('fast_core',['--experimental-fast-core'])]
+        arms=[('control',[]),('fast_core',['--experimental-fast-core']),
+              ('fast_bcp',['--experimental-fast-core','--experimental-fast-bcp']),
+              ('literal_cache',['--experimental-fast-core','--experimental-literal-cache'])]
         if a.order: arms.reverse()
         for name,extra in arms:
             proof=work/'trace.drat';stats=work/'stats.json'

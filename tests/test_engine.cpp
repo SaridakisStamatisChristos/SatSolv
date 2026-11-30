@@ -99,6 +99,18 @@ void deletion_and_compaction() {
         assert(profile.stats.profile_ns[static_cast<std::size_t>(phase)] > 0);
     assert(fast.stats.profile_clock_switches == 0);
     for (auto ns : fast.stats.profile_ns) assert(ns == 0);
+    config.profile_core = false;
+    config.fast_bcp = true;
+    for (bool cached : {false,true}) {
+        config.literal_cache = cached;
+        const auto bcp = satsolv::Solver(config).solve(f);
+        assert(bcp.result == fast.result);
+        assert(bcp.stats.conflicts == fast.stats.conflicts);
+        assert(bcp.stats.decisions == fast.stats.decisions);
+        assert(bcp.stats.propagations == fast.stats.propagations);
+        assert(bcp.stats.restarts == fast.stats.restarts);
+        assert(bcp.stats.deleted_learnt_clauses == fast.stats.deleted_learnt_clauses);
+    }
 }
 void failed_proof_output_is_an_error() {
     if (!std::filesystem::exists("/dev/full")) return;

@@ -54,6 +54,8 @@ void usage(std::ostream& os) {
           "  --experimental-bva  bounded clause variable addition (RAT proof)\n"
           "  --experimental-bva-multicenter expand complete BVA rectangles\n"
           "  --experimental-fast-core exact heap and reduction optimizations\n"
+          "  --experimental-fast-bcp reuse known unassigned/value state\n"
+          "  --experimental-literal-cache fast BCP with dual-polarity values\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
           "  --probe-start <n> first probing conflict budget (default: 1000000)\n"
@@ -234,6 +236,8 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva") { config.experimental_bva = true; continue; }
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
+            if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-literal-cache") { config.fast_bcp = true; config.literal_cache = true; continue; }
             if (arg == "--experimental-simplify") { config.simplify = true; continue; }
             if (arg == "--experimental-binary-minimize") { config.binary_minimize = true; continue; }
             if (arg == "--experimental-clause-decay") { config.clause_decay = 0.999; continue; }

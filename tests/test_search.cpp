@@ -107,6 +107,27 @@ struct SolverSearchTestAccess {
         solver.maybe_activate_search(); assert(solver.search_active_ && solver.stats_.search_activations == 1);
     }
 
+    static void literal_cache_invariants() {
+        SolverConfig config; config.literal_cache = true; config.fast_bcp = true;
+        Solver solver(config); solver.reset(5);
+        auto check = [&]() {
+            for (int v = 1; v <= 5; ++v) for (int lit : {v,-v})
+                assert(solver.value_lit(lit) == solver.literal_values_[static_cast<std::size_t>(solver.lit_index(lit))]);
+        };
+        check();
+        solver.add_clause({1}, false);
+        solver.add_clause({-1,2}, false);
+        solver.add_clause({-2,-3,4}, false);
+        assert(solver.propagate() == -1);
+        check();
+        solver.trail_lim_.push_back(solver.trail_.size());
+        assert(solver.enqueue(3,-1));
+        assert(solver.propagate() == -1 && solver.assigns_[4] == 1);
+        check(); solver.cancel_until(0); check();
+        assert(solver.assigns_[3] < 0 && solver.assigns_[4] < 0 && solver.assigns_[2] == 1);
+        solver.reset(5); check();
+    }
+
     static void root_probing() {
         SolverConfig config; config.root_probe = true; config.probe_start = 0;
         Solver solver(config); solver.reset(4);
@@ -140,6 +161,7 @@ int main() {
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
     satsolv::SolverSearchTestAccess::root_probing();
+    satsolv::SolverSearchTestAccess::literal_cache_invariants();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;
     bool rejected = false;
     try { satsolv::Solver solver(config); } catch (const std::invalid_argument&) { rejected = true; }
