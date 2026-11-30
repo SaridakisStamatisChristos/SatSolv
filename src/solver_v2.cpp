@@ -123,6 +123,8 @@ void Solver::reset(int variables) {
     vivify_left_ = 0;
     next_vivify_ = 2000;
     probing_ = false; probe_left_ = 0; next_probe_ = config_.probe_start;
+    next_live_bva_ = config_.bva_live_start;
+    live_bva_interval_ = std::max<std::uint64_t>(1000, config_.bva_live_start);
     for (int v = 1; v <= variables; ++v) {
         if (config_.seed != 1) saved_phase_[static_cast<std::size_t>(v)] = static_cast<std::int8_t>(seed_hash(heap_rank_[static_cast<std::size_t>(v)]) & 1ULL);
         order_heap_.update(v, config_.fast_core);
@@ -391,6 +393,166 @@ int Solver::probe_database(std::uint64_t budget) {
         if (probe_left_ == 0 || timed_out()) break;
     }
     return timed_out() ? -2 : -1;
+}
+
+void Solver::grow_bva_variable() {
+    if (nvars_ >= std::numeric_limits<int>::max() / 2 - 1)
+        throw std::length_error("BVA variable limit");
+    ++nvars_;
+    const auto variables = static_cast<std::size_t>(nvars_);
+    watches_.resize(2 * variables);
+    binary_watches_.resize(2 * variables);
+    assigns_.resize(variables + 1, -1);
+    levels_.resize(variables + 1, 0);
+    reasons_.resize(variables + 1, -1);
+    activity_.resize(variables + 1, 0.0);
+    heap_rank_.push_back(config_.seed == 1 ? static_cast<std::uint64_t>(nvars_) :
+        seed_hash(config_.seed ^ static_cast<std::uint64_t>(nvars_)));
+    decision_enabled_.push_back(1);
+    saved_phase_.push_back(config_.seed == 1 ? static_cast<std::int8_t>(1) :
+        static_cast<std::int8_t>(seed_hash(heap_rank_.back()) & 1ULL));
+    if (config_.target_phases) target_phase_.push_back(-1);
+    if (config_.reason_bump) reason_bump_marks_.push_back(0);
+    analyze_seen_.resize(variables + 1, 0);
+    level_marks_.resize(variables + 1, 0);
+    literal_marks_.resize(2 * variables, 0);
+    // At root no temporary assignment can subsequently be cancelled.
+    // Rebuild only eligible, unassigned keys, retaining the score/rank order.
+    order_heap_.reset(activity_, heap_rank_);
+    for (int v = 1; v <= nvars_; ++v) {
+        const auto i = static_cast<std::size_t>(v);
+        if (assigns_[i] < 0 && decision_enabled_[i] != 0)
+            order_heap_.update(v, config_.fast_core);
+    }
+}
+
+int Solver::factor_live_database(std::uint64_t budget) {
+    if (decision_level() != 0) throw std::logic_error("live factoring requires root");
+    if (timed_out()) return -2;
+    if (budget == 0 || clauses_.size() > 300000 ||
+        nvars_ >= std::numeric_limits<int>::max() / 2 - 1) return -1;
+    const int root = propagate();
+    if (root != -1) return root;
+
+    // Only unlocked clauses with wholly unassigned, enabled variables are
+    // eligible. This preserves persistent root reasons and ensures additions
+    // cannot introduce a missed implication on an already processed root.
+    Formula input{nvars_, {}};
+    std::vector<int> ids;
+    input.clauses.reserve(clauses_.size());
+    ids.reserve(clauses_.size());
+    std::uint64_t work = 0;
+    const auto charge = [&]() {
+        if (work == budget) return false;
+        ++work; ++stats_.bva_live_work;
+        return (work & 1023U) != 0U || !timed_out();
+    };
+    for (std::size_t id = 0; id < clauses_.size(); ++id) {
+        if (!charge()) return timed_out() ? -2 : -1;
+        const auto& c = clauses_[id];
+        if (c.deleted || c.reason_refs != 0 || c.size < 2 || c.size > 8) continue;
+        std::vector<int> lits;
+        lits.reserve(c.size);
+        bool eligible = true;
+        for (std::size_t k = 0; k < c.size; ++k) {
+            if (!charge()) return timed_out() ? -2 : -1;
+            const int lit = clause_lit(c, k);
+            if (value_lit(lit) >= 0 || decision_enabled_[static_cast<std::size_t>(var(lit))] == 0) {
+                eligible = false; break;
+            }
+            lits.push_back(lit);
+        }
+        if (eligible) {
+            ids.push_back(static_cast<int>(id));
+            input.clauses.push_back(std::move(lits));
+        }
+    }
+    if (work == budget || input.clauses.size() < 6) return -1;
+    std::vector<std::vector<int>> additions;
+    const auto result = factor_bounded_bva(input, budget - work, 1,
+        [&additions](const auto& c) { additions.push_back(c); },
+        [this]() { return timed_out(); }, true);
+    stats_.bva_live_work += result.work;
+    if (timed_out()) return -2;
+    if (!result.applied) return -1;
+
+    // The one-round transformer preserves the order of retained input
+    // clauses and appends the proof additions. Reconstruct exact source IDs
+    // before touching the live arena; reject any shape disagreement.
+    if (result.variables_added != 1 || result.formula.variables != nvars_ + 1 ||
+        additions.empty() || additions.size() > result.formula.clauses.size())
+        throw std::logic_error("invalid live BVA result");
+    const auto keep = result.formula.clauses.size() - additions.size();
+    if (!std::equal(additions.begin(), additions.end(),
+                    result.formula.clauses.begin() + static_cast<std::ptrdiff_t>(keep)))
+        throw std::logic_error("BVA proof/transform suffix mismatch");
+    std::vector<int> removed;
+    std::vector<std::size_t> binary_lists;
+    std::size_t pos = 0;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (pos < keep && input.clauses[i] == result.formula.clauses[pos]) { ++pos; continue; }
+        const int id = ids[i];
+        const auto& c = clauses_[static_cast<std::size_t>(id)];
+        if (c.deleted || c.reason_refs != 0) throw std::logic_error("BVA source lock changed");
+        removed.push_back(id);
+        if (c.size == 2) {
+            binary_lists.push_back(static_cast<std::size_t>(lit_index(clause_lit(c, 0))));
+            binary_lists.push_back(static_cast<std::size_t>(lit_index(clause_lit(c, 1))));
+        }
+    }
+    if (pos != keep || removed.size() != result.clauses_removed)
+        throw std::logic_error("BVA source mapping mismatch");
+    std::sort(binary_lists.begin(), binary_lists.end());
+    binary_lists.erase(std::unique(binary_lists.begin(), binary_lists.end()), binary_lists.end());
+    if (timed_out()) return -2;
+
+    // Commit boundary. The original source clauses remain in the proof
+    // database, exactly as with initial BVA. Internal binary watches must
+    // be detached before propagation or compaction (they do not check dead).
+    grow_bva_variable();
+    for (const auto& addition : additions) log_clause(addition);
+    for (int id : removed) {
+        auto& c = clauses_[static_cast<std::size_t>(id)];
+        c.deleted = true; ++dead_descriptors_; dead_literals_ += c.size;
+        if (c.learnt) { ++stats_.deleted_learnt_clauses; ++stats_.bva_live_learnts_removed; }
+    }
+    for (const auto index : binary_lists) {
+        auto& ws = binary_watches_[index];
+        ws.erase(std::remove_if(ws.begin(), ws.end(), [this](const BinaryWatcher& w) {
+            return clauses_[static_cast<std::size_t>(w.clause)].deleted;
+        }), ws.end());
+    }
+    learnt_ids_.erase(std::remove_if(learnt_ids_.begin(), learnt_ids_.end(), [this](int id) {
+        return clauses_[static_cast<std::size_t>(id)].deleted;
+    }), learnt_ids_.end());
+    for (const auto& addition : additions)
+        if (add_clause(addition, false) < 0) throw std::logic_error("invalid BVA addition");
+    ++stats_.bva_live_commits;
+    stats_.bva_variables_added += result.variables_added;
+    stats_.bva_clauses_removed += result.clauses_removed;
+    stats_.bva_literals_saved += result.literals_saved;
+    if (dead_descriptors_ >= 4096 &&
+        (dead_descriptors_ >= clauses_.size() / 4 || dead_literals_ >= literal_arena_.size() / 4))
+        compact_clause_arena();
+    return timed_out() ? -2 : -1;
+}
+
+int Solver::maybe_factor_live_bva() {
+    if (!config_.inprocess_bva || stats_.conflicts < next_live_bva_ ||
+        stats_.bva_live_rounds >= 16 || stats_.bva_live_work >= config_.bva_live_budget ||
+        stats_.bva_variables_added >= std::min<std::uint64_t>(16, config_.bva_max_variables))
+        return -1;
+    ++stats_.bva_live_rounds;
+    const auto before = stats_.bva_live_commits;
+    const auto budget = std::min<std::uint64_t>(2000000, config_.bva_live_budget - stats_.bva_live_work);
+    const int result = factor_live_database(budget);
+    const auto limit = std::numeric_limits<std::uint64_t>::max();
+    if (stats_.bva_live_commits != before)
+        live_bva_interval_ = std::max<std::uint64_t>(1000, config_.bva_live_start);
+    else
+        live_bva_interval_ = live_bva_interval_ > limit / 2 ? limit : live_bva_interval_ * 2;
+    next_live_bva_ = live_bva_interval_ > limit - stats_.conflicts ? limit : stats_.conflicts + live_bva_interval_;
+    return result;
 }
 
 int Solver::vivify_database(std::uint64_t budget) {
@@ -1080,6 +1242,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         if (conflict == -1 && config_.root_probe && config_.probe_start == 0)
             conflict = probe_database(config_.probe_budget);
         if (conflict == -1 && config_.watched_vivify) conflict = vivify_database(config_.vivify_budget);
+        if (conflict == -1 && config_.inprocess_bva) conflict = maybe_factor_live_bva();
         if (conflict == -2) {
             output.result = SolveResult::Unknown;
         } else if (conflict >= 0) {
@@ -1159,6 +1322,11 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                             if (conflict == -2) { output.result = SolveResult::Unknown; break; }
                             if (conflict >= 0) { log_empty(); output.result = SolveResult::Unsat; break; }
                         }
+                        if (config_.inprocess_bva) {
+                            conflict = maybe_factor_live_bva();
+                            if (conflict == -2) { output.result = SolveResult::Unknown; break; }
+                            if (conflict >= 0) { log_empty(); output.result = SolveResult::Unsat; break; }
+                        }
                     }
                     continue;
                 }
@@ -1182,6 +1350,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         }
     }
 
+    // Remove search-time existential witnesses before startup model restorers,
+    // whose metadata is defined on the original startup variable domain.
+    if (output.result == SolveResult::Sat && config_.inprocess_bva)
+        output.model.resize(static_cast<std::size_t>(bva_input.variables));
     if (output.result == SolveResult::Sat && simplified.applied) extend_model(output.model, simplified.eliminations);
     if (output.result == SolveResult::Sat && eliminated.applied) extend_model(output.model, eliminated.eliminations);
     if (output.result == SolveResult::Sat && congruent.applied) restore_equivalent_model(output.model, congruent.representatives);

@@ -47,6 +47,9 @@ struct SolverConfig {
     bool experimental_bva = false;
     bool bva_multicenter = false;
     bool fast_core = false;
+    bool inprocess_bva = false;
+    std::uint64_t bva_live_start = 10000;
+    std::uint64_t bva_live_budget = 8000000;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
     std::uint64_t probe_start = 1000000;
@@ -116,6 +119,10 @@ struct SolverStats {
     std::uint64_t bva_variables_added = 0;
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
+    std::uint64_t bva_live_work = 0;
+    std::uint64_t bva_live_rounds = 0;
+    std::uint64_t bva_live_commits = 0;
+    std::uint64_t bva_live_learnts_removed = 0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;
     std::array<std::uint64_t, 16> birth_lbd_histogram{};
@@ -221,6 +228,8 @@ private:
     bool probing_ = false;
     std::uint64_t probe_left_ = 0;
     std::uint64_t next_probe_ = 1000000;
+    std::uint64_t next_live_bva_ = 10000;
+    std::uint64_t live_bva_interval_ = 10000;
 
     static int var(int lit) noexcept { return lit < 0 ? -lit : lit; }
     int lit_index(int lit) const noexcept;
@@ -237,6 +246,9 @@ private:
     template<bool Vivifying> int propagate_impl();
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
+    int factor_live_database(std::uint64_t budget);
+    int maybe_factor_live_bva();
+    void grow_bva_variable();
     void cancel_until(int level);
     int pick_branch_lit();
     void bump_variable(int variable);
