@@ -58,6 +58,8 @@ struct SolverConfig {
     bool fast_core = false;
     bool fast_bcp = false;
     bool literal_cache = false;
+    bool stochastic_search = false;
+    std::uint64_t sls_budget = 20000000;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
     std::uint64_t probe_start = 1000000;
@@ -129,6 +131,7 @@ struct SolverStats {
     std::uint64_t bva_variables_added = 0;
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
+    std::uint64_t sls_work = 0, sls_flips = 0, sls_restarts = 0, sls_attempts = 0, sls_found = 0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;
     std::array<std::uint64_t, 16> birth_lbd_histogram{};

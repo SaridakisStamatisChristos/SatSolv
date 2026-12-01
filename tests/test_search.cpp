@@ -1,4 +1,5 @@
 #include "satsolv/solver.hpp"
+#include "satsolv/local_search.hpp"
 
 #include <cassert>
 #include <iostream>
