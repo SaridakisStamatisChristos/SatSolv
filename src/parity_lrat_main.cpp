@@ -24,26 +24,7 @@ int main(int argc,char** argv){
                      <<",\"attempted_records\":"<<r.attempted_records<<",\"attempted_literals\":"<<r.attempted_literals<<"}\n";
             return 0;
         }
-        if(r.hints.size()!=r.proof.size()||r.proof.empty()||!r.proof.back().empty())
-            throw std::logic_error("LRAT certificate shape");
-        std::ofstream out(output,std::ios::trunc);
-        if(!out)throw std::runtime_error("cannot open LRAT output");
-        const auto original=formula.clauses.size();
-        std::size_t cursor=0;
-        for(std::size_t i=0;i<r.proof.size();++i){
-            const auto id=original+1+i;out<<id<<' ';
-            for(int lit:r.proof[i])out<<lit<<' ';
-            out<<"0 ";for(int hint:r.hints[i])out<<hint<<' ';out<<"0\n";
-            if(cursor<r.deletions.size()&&r.deletions[cursor].first==i){
-                out<<id<<" d ";
-                while(cursor<r.deletions.size()&&r.deletions[cursor].first==i)
-                    out<<original+1+r.deletions[cursor++].second<<' ';
-                out<<"0\n";
-            }
-        }
-        if(cursor!=r.deletions.size())throw std::logic_error("LRAT deletion shape");
-        out.flush();if(!out)throw std::runtime_error("LRAT proof write failed");
-        out.close();if(out.fail())throw std::runtime_error("LRAT close failed");
+        (void)satsolv::write_parity_lrat(r,formula.clauses.size(),output);
         std::cout<<"s UNSATISFIABLE\n";
         std::cout<<"c PARITY_LRAT {\"equations\":"<<r.equations<<",\"dependency_rows\":"<<r.dependency_rows
                  <<",\"extensions\":"<<r.extensions<<",\"additions\":"<<r.proof.size()

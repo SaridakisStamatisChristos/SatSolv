@@ -131,6 +131,10 @@ void Solver::reset(int variables) {
     literal_epoch_ = 0;
     minimize_scratch_.clear();
     minimize_scratch_.reserve(64);
+    deep_stack_.clear();deep_marks_.clear();deep_epoch_=0;
+    if(config_.deep_minimize&&config_.deep_minimize_budget){
+        deep_marks_.assign(static_cast<std::size_t>(variables)+1,0);deep_stack_.reserve(64);
+    }
 
     root_unsat_ = false;
     restart_index_ = 1;
@@ -702,6 +706,38 @@ int Solver::compute_lbd(const std::vector<int>& clause) {
     return distinct;
 }
 
+// Reasons form an acyclic trail DAG. Recompute marks per candidate,
+// because the current learned clause membership changes after removal.
+bool Solver::deep_redundant(int lit,std::uint64_t& budget){
+    ++stats_.deep_minimize_attempts;
+    if(++deep_epoch_==0){std::fill(deep_marks_.begin(),deep_marks_.end(),0);deep_epoch_=1;}
+    deep_stack_.clear();deep_stack_.push_back(lit);
+    deep_marks_[static_cast<std::size_t>(var(lit))]=deep_epoch_;
+    while(!deep_stack_.empty()){
+        const int q=deep_stack_.back();deep_stack_.pop_back();
+        const auto vi=static_cast<std::size_t>(var(q));
+        const int rid=reasons_[vi];
+        if(rid<0||value_lit(q)!=0)return false;
+        const Clause& reason=clauses_[static_cast<std::size_t>(rid)];
+        if(reason.deleted)throw std::logic_error("deep minimization reached deleted reason");
+        bool pivot=false;
+        for(std::size_t k=0;k<reason.size;++k){
+            if(!budget)return false;
+            --budget;++stats_.deep_minimize_work;
+            const int r=clause_lit(reason,k);
+            if(r==-q){pivot=true;continue;}
+            if(value_lit(r)!=0)return false;
+            const auto ri=static_cast<std::size_t>(var(r));
+            if(levels_[ri]==0||literal_marks_[static_cast<std::size_t>(lit_index(r))]==literal_epoch_)continue;
+            if(reasons_[ri]<0)return false;
+            if(deep_marks_[ri]==deep_epoch_)continue;
+            deep_marks_[ri]=deep_epoch_;deep_stack_.push_back(r);
+        }
+        if(!pivot)return false;
+    }
+    return true;
+}
+
 void Solver::minimize_clause(std::vector<int>& clause) {
     if (clause.size() <= 2) return;
 
@@ -717,6 +753,7 @@ void Solver::minimize_clause(std::vector<int>& clause) {
     minimize_scratch_.clear();
     if (minimize_scratch_.capacity() < clause.size()) minimize_scratch_.reserve(clause.size());
     minimize_scratch_.push_back(clause[0]);
+    std::uint64_t deep_budget=config_.deep_minimize?config_.deep_minimize_budget:0;
 
     for (std::size_t i = 1; i < clause.size(); ++i) {
         const int q = clause[i];
@@ -742,6 +779,9 @@ void Solver::minimize_clause(std::vector<int>& clause) {
             removable = removable && found_pivot;
         }
 
+        if(!removable&&rid>=0&&deep_budget&&deep_redundant(q,deep_budget)){
+            removable=true;++stats_.deep_minimize_removed;
+        }
         if (removable) {
             literal_marks_[static_cast<std::size_t>(lit_index(q))] = 0;
         } else {
@@ -1011,7 +1051,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             throw std::invalid_argument("formula literal outside variable range");
     }
     ParityResult parity;
-    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,false,config_.parity_locality,config_.parity_sliced);
+    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,config_.parity_lrat_output,config_.parity_locality,config_.parity_sliced);
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
@@ -1020,7 +1060,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
         stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();stats_.parity_pruned_records=parity.pruned_records;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
-        if(proof_path){
+        if(proof_path&&config_.parity_lrat_output){
+            stats_.proof_bytes=write_parity_lrat(parity,formula.clauses.size(),*proof_path);
+            stats_.proof_is_lrat=true;
+        }else if(proof_path){
             proof_.open(*proof_path,std::ios::out|std::ios::trunc|std::ios::binary);
             if(!proof_)throw std::runtime_error("cannot open parity proof output");
             proof_enabled_=true;

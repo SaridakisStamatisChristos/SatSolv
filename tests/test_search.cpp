@@ -132,6 +132,24 @@ struct SolverSearchTestAccess {
         solver.reset(5); check();
     }
 
+    static void deep_minimization(){
+        SolverConfig config;config.deep_minimize=true;config.deep_minimize_budget=64;
+        Solver solver(config);solver.reset(5);
+        solver.add_clause({-1,2},false);solver.add_clause({-2,3},false);
+        solver.trail_lim_.push_back(0);assert(solver.enqueue(1,-1));assert(solver.propagate()==-1);
+        assert(solver.value_lit(3)==1);
+        solver.trail_lim_.push_back(solver.trail_.size());assert(solver.enqueue(5,-1));
+        std::vector<int> learnt{-5,-3,-1};
+        solver.minimize_clause(learnt);assert((learnt==std::vector<int>{-5,-1}));
+        assert(solver.stats_.deep_minimize_removed==1&&solver.stats_.deep_minimize_work<=64);
+        solver.config_.deep_minimize_budget=1;learnt={-5,-3,-1};solver.minimize_clause(learnt);
+        assert((learnt==std::vector<int>{-5,-3,-1}));
+        solver.config_.deep_minimize_budget=64;learnt={-5,-3,-4};solver.minimize_clause(learnt);
+        assert((learnt==std::vector<int>{-5,-3,-4}));
+        solver.deep_epoch_=std::numeric_limits<std::uint64_t>::max();
+        learnt={-5,-3,-1};solver.minimize_clause(learnt);assert(learnt.size()==2);
+        solver.reset(5);assert(solver.deep_epoch_==0&&solver.stats_.deep_minimize_removed==0);
+    }
     static void root_probing() {
         SolverConfig config; config.root_probe = true; config.probe_start = 0;
         Solver solver(config); solver.reset(4);
@@ -294,6 +312,7 @@ int main() {
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
+    satsolv::SolverSearchTestAccess::deep_minimization();
     satsolv::SolverSearchTestAccess::root_probing();
     satsolv::SolverSearchTestAccess::literal_cache_invariants();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;

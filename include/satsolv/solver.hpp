@@ -62,6 +62,9 @@ struct SolverConfig {
     bool parity_compact = false;
     bool parity_locality = false;
     bool parity_sliced = false;
+    bool parity_lrat_output = false;
+    bool deep_minimize = false;
+    std::uint64_t deep_minimize_budget = 2048;
     std::uint64_t parity_budget = 100000000;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
@@ -135,6 +138,8 @@ struct SolverStats {
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
     std::uint64_t parity_work=0, parity_equations=0, parity_dependency_rows=0, parity_extensions=0, parity_refuted=0, parity_proof_clauses=0;
+    std::uint64_t deep_minimize_work=0, deep_minimize_attempts=0, deep_minimize_removed=0;
+    bool proof_is_lrat=false;
     std::uint64_t parity_attempted_records=0, parity_attempted_literals=0, parity_abort_reason=0, parity_deletions=0, parity_pruned_records=0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;
@@ -227,6 +232,10 @@ private:
     std::vector<std::uint64_t> literal_marks_;
     std::uint64_t literal_epoch_ = 0;
     std::vector<int> minimize_scratch_;
+    std::vector<int> deep_stack_;
+    std::vector<std::uint64_t> deep_marks_;
+    std::uint64_t deep_epoch_=0;
+    bool deep_redundant(int lit,std::uint64_t& budget);
 
     std::ofstream proof_;
     std::vector<char> proof_buffer_;
