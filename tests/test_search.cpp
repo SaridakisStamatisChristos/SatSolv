@@ -220,7 +220,27 @@ void check_parity(const F& f,bool expected){
     auto db=f.clauses;
     for(const auto& c:x.proof){assert(rat(db,c,x.proof_variables));db.push_back(c);}
 }
+void compact_parity_invariants(){
+    auto empty=graph(6,true);empty.clauses.push_back({});
+    for(const auto& f:{graph(6,true),graph(8,true),F{1,{{1},{-1}}},empty}){
+        const auto r=satsolv::refute_parity(f,100000000,[]{return false;},true);
+        assert(r.refuted&&!r.proof.empty()&&r.proof.back().empty());
+        auto db=f.clauses;std::size_t cursor=0;
+        for(std::size_t i=0;i<r.proof.size();++i){
+            const auto& c=r.proof[i];assert(rat(db,c,r.proof_variables));db.push_back(c);
+            while(cursor<r.deletions.size()&&r.deletions[cursor].first==i){
+                const auto index=r.deletions[cursor++].second;assert(index<=i);
+                auto key=r.proof[index];std::sort(key.begin(),key.end());
+                const auto it=std::find_if(db.begin(),db.end(),[&](auto x){std::sort(x.begin(),x.end());return x==key;});
+                assert(it!=db.end()&&key.size()>1);db.erase(it);
+            }
+        }
+        assert(cursor==r.deletions.size());
+        if(f.variables>1)assert(cursor>0);
+    }
+}
 void parity_invariants(){
+    compact_parity_invariants();
     check_parity(graph(6,true),true);
     check_parity(graph(6,false),false);
     F f{6,{}};

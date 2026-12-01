@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include <utility>
+#include <cstddef>
 
 namespace satsolv {
 struct ParityResult {
@@ -12,9 +14,10 @@ struct ParityResult {
     std::uint64_t attempted_records=0, attempted_literals=0;
     unsigned abort_reason=0;
     std::vector<std::vector<int>> proof;
+    std::vector<std::pair<std::size_t,std::size_t>> deletions;
 };
 // Only a fully constructed extended-resolution contradiction is accepted.
 // No SAT or UNSAT conclusion from incomplete clause recognition or a budget stop.
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted);
+    const std::function<bool()>& interrupted,bool compact=false);
 }
