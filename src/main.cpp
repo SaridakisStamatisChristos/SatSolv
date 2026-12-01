@@ -62,6 +62,8 @@ void usage(std::ostream& os) {
           "  --experimental-parity-sliced exact antecedent closure and proof-liveness schedule\n"
           "  --experimental-parity-lrat algebraic LRAT proof, ordinary CDCL falls back to DRAT\n"
           "  --experimental-deep-minimize bounded recursive reason-DAG minimization\n"
+          "  --deep-minimize-start <n> conflict threshold for recursive minimization\n"
+          "  --experimental-lifted-probe two-sided root consequence lifting\n"
           "  --deep-minimize-budget <n> reason-literal visits per conflict\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
@@ -123,6 +125,10 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"deep_minimize_work\": " << s.deep_minimize_work << ",\n"
         << "  \"deep_minimize_attempts\": " << s.deep_minimize_attempts << ",\n"
         << "  \"deep_minimize_removed\": " << s.deep_minimize_removed << ",\n"
+        << "  \"lifted_units\": " << s.lifted_units << ",\n"
+        << "  \"lifted_equivalences\": " << s.lifted_equivalences << ",\n"
+        << "  \"lifted_pairs\": " << s.lifted_pairs << ",\n"
+        << "  \"lifted_failed\": " << s.lifted_failed << ",\n"
         << "  \"bva_work\": " << s.bva_work << ",\n"
         << "  \"bva_variables_added\": " << s.bva_variables_added << ",\n"
         << "  \"bva_clauses_removed\": " << s.bva_clauses_removed << ",\n"
@@ -222,7 +228,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--deep-minimize-start" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -231,6 +237,7 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--deep-minimize-start") config.deep_minimize_start = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--deep-minimize-budget") config.deep_minimize_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--parity-budget") config.parity_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-budget") config.bva_budget = integer_option<std::uint64_t>(value, arg);
@@ -262,6 +269,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-lifted-probe") { config.root_probe = true; config.lifted_probe = true; continue; }
             if (arg == "--experimental-deep-minimize") { config.deep_minimize = true; continue; }
             if (arg == "--experimental-parity-lrat") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; config.parity_lrat_output = true; continue; }
             if (arg == "--experimental-parity-sliced") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; config.parity_sliced = true; continue; }

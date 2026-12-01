@@ -150,6 +150,33 @@ struct SolverSearchTestAccess {
         learnt={-5,-3,-1};solver.minimize_clause(learnt);assert(learnt.size()==2);
         solver.reset(5);assert(solver.deep_epoch_==0&&solver.stats_.deep_minimize_removed==0);
     }
+    static void lifted_probing(){
+        SolverConfig config;config.root_probe=true;config.lifted_probe=true;config.probe_start=0;config.fast_core=true;
+        Solver solver(config);solver.reset(6);
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{-1,3},{-2,-3,4},{1,5},{1,6},{-5,-6,4}})
+            solver.add_clause(c,false);
+        assert(solver.probe_database(100000)==-1);
+        assert(solver.value_lit(4)==1&&solver.stats_.lifted_units>0&&solver.stats_.lifted_pairs>0);
+        assert(solver.decision_level()==0&&solver.stats_.probe_work<=100000);
+        solver.reset(6);
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{-1,3},{-2,-3,4},{1,5},{1,6},{-5,-6,-4}})
+            solver.add_clause(c,false);
+        assert(solver.probe_database(100000)==-1);
+        assert(solver.stats_.lifted_equivalences>0);
+        assert(solver.decision_level()==0&&solver.trail_.empty());
+        solver.reset(6);
+        solver.add_clause({-1,2},false);solver.add_clause({-1,-2},false);
+        assert(solver.probe_database(10000)==-1&&solver.value_lit(-1)==1&&solver.stats_.lifted_failed>0);
+        solver.reset(6);assert(solver.stats_.lifted_units==0&&solver.stats_.lifted_equivalences==0&&solver.next_probe_==32768);
+        solver.add_clause({-1,2},false);
+        assert(solver.probe_database(1)==-1&&solver.stats_.probe_work<=1&&solver.trail_.empty());
+        solver.config_.deep_minimize=true;solver.config_.deep_minimize_start=100;solver.reset(5);
+        solver.add_clause({-1,2},false);solver.add_clause({-2,3},false);
+        solver.trail_lim_.push_back(0);assert(solver.enqueue(1,-1));assert(solver.propagate()==-1);
+        solver.trail_lim_.push_back(solver.trail_.size());assert(solver.enqueue(5,-1));
+        std::vector<int> c{-5,-3,-1};solver.minimize_clause(c);assert(c.size()==3);
+        solver.stats_.conflicts=100;solver.minimize_clause(c);assert(c.size()==2);
+    }
     static void root_probing() {
         SolverConfig config; config.root_probe = true; config.probe_start = 0;
         Solver solver(config); solver.reset(4);
@@ -313,6 +340,7 @@ int main() {
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
     satsolv::SolverSearchTestAccess::deep_minimization();
+    satsolv::SolverSearchTestAccess::lifted_probing();
     satsolv::SolverSearchTestAccess::root_probing();
     satsolv::SolverSearchTestAccess::literal_cache_invariants();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;
