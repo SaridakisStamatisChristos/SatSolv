@@ -1,0 +1,89 @@
+name: Dependency-sliced LRAT competition qualification
+on:
+  pull_request:
+    paths:
+      - src/parity.cpp
+      - src/parity_lrat_main.cpp
+      - include/satsolv/parity.hpp
+      - tools/parity_lrat_check.py
+      - .github/workflows/parity-sliced-lrat.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/parity_lrat_check.py --sliced --exporter build/satsolv_parity_lrat --checker /tmp/lrat-check --output locality-lrat-certification.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: locality-lrat-certification
+          path: locality-lrat-certification.json
+          if-no-files-found: warn
+  competition:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          case=next(x for x in full['instances'] if x['name']=='tseitin_d3_n10000.cnf')
+          Path('lrat-manifest.json').write_text(json.dumps({'count':1,'instances':[case]}))
+          PY
+          python3 tools/fetch_benchmarks.py --manifest lrat-manifest.json --dest benchmarks/cache
+      - name: Reproduce previous failure with telemetry
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0,'tools')
+          import benchmark
+          rec=benchmark.run_cmd(['build/satsolv_parity_lrat','benchmarks/cache/competition/tseitin_d3_n10000.cnf','old.lrat'],60,4*1024**3)
+          print('PREVIOUS_POLICY '+str(rec),flush=True)
+          assert not rec['crashed']
+          PY
+      - run: python3 tools/parity_lrat_check.py --sliced --exporter build/satsolv_parity_lrat --checker /tmp/lrat-check --cnf benchmarks/cache/competition/tseitin_d3_n10000.cnf --sha256 cf65cf5da8bf8da125d00f8c7588d54962a642b48680aa81886dfac6ecd29f47 --output locality-lrat-competition.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: locality-lrat-competition
+          path: locality-lrat-competition.json
+          if-no-files-found: warn
+  scale:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/parity_lrat_check.py --sliced --exporter build/satsolv_parity_lrat --checker /tmp/lrat-check --scale 10000 --output locality-lrat-scale.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: locality-lrat-scale
+          path: locality-lrat-scale.json
+          if-no-files-found: warn
