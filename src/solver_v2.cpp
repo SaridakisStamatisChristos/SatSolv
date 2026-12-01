@@ -1011,20 +1011,27 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             throw std::invalid_argument("formula literal outside variable range");
     }
     ParityResult parity;
-    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();});
+    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact);
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
         if(config_.profile_core)profile_last_=start_time_;
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
-        stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();
+        stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path){
             proof_.open(*proof_path,std::ios::out|std::ios::trunc|std::ios::binary);
             if(!proof_)throw std::runtime_error("cannot open parity proof output");
             proof_enabled_=true;
-            for(const auto& c:parity.proof)log_clause(c);
+            std::size_t next_delete=0;
+            for(std::size_t i=0;i<parity.proof.size();++i){
+                log_clause(parity.proof[i]);
+                while(next_delete<parity.deletions.size()&&parity.deletions[next_delete].first==i){
+                    log_record(parity.proof[parity.deletions[next_delete].second],true);++next_delete;
+                }
+            }
+            if(next_delete!=parity.deletions.size())throw std::logic_error("parity deletion schedule mismatch");
             flush_proof();proof_.flush();
             if(!proof_)throw std::runtime_error("parity proof flush failed");
             proof_.close();if(proof_.fail())throw std::runtime_error("parity proof close failed");

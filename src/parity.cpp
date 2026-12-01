@@ -139,17 +139,85 @@ class Certificate {
     ParityResult& result_;
     int fresh_;
     std::uint64_t proof_literals_=0;
-    int root(int node)const{return nodes_[static_cast<Id>(node)].root;}
-    void emit(Clause c,bool definition=false){
-        work_.take(1+c.size());
-        if(result_.proof.size()>=max_records||c.size()>max_literals-proof_literals_)throw Stop{3};
-        if(!definition){
-            std::sort(c.begin(),c.end());
-            c.erase(std::unique(c.begin(),c.end()),c.end());
-            for(int l:c)if(std::binary_search(c.begin(),c.end(),-l))return;
+    bool compact_;
+    static constexpr Id original_id=std::numeric_limits<Id>::max();
+    struct ClauseHash {
+        std::size_t operator()(const Clause& c)const noexcept{
+            std::size_t h=0;
+            for(int l:c)h^=std::hash<int>{}(l)+static_cast<std::size_t>(0x9e3779b9U)+(h<<6U)+(h>>2U);
+            return h;
         }
+    };
+    std::unordered_map<Clause,Id,ClauseHash> records_;
+    std::vector<Id> last_;
+    int root(int node)const{return nodes_[static_cast<Id>(node)].root;}
+    static bool normalize(Clause& c){
+        std::sort(c.begin(),c.end());c.erase(std::unique(c.begin(),c.end()),c.end());
+        for(int l:c)if(std::binary_search(c.begin(),c.end(),-l))return false;
+        return true;
+    }
+    Id emit(Clause c,bool definition=false){
+        work_.take(1+c.size());
+        Clause key;
+        if(compact_){key=c;if(!normalize(key))return original_id;
+            const auto found=records_.find(key);
+            if(found!=records_.end())return found->second;}
+        if(!definition&&!normalize(c))return original_id;
+        if(result_.proof.size()>=max_records||c.size()>max_literals-proof_literals_)throw Stop{3};
+        const Id id=result_.proof.size();
+        if(compact_){records_.emplace(std::move(key),id);last_.push_back(id);}
         proof_literals_+=c.size();result_.proof.push_back(std::move(c));
         result_.attempted_records=result_.proof.size();result_.attempted_literals=proof_literals_;
+        return id;
+    }
+    void touch(Id id){
+        if(!compact_||id==original_id)return;
+        if(id>=last_.size()||result_.proof.empty())throw std::logic_error("invalid proof lifetime");
+        last_[id]=std::max(last_[id],result_.proof.size()-1);
+    }
+    void mark(Clause c){
+        if(!compact_||!normalize(c))return;
+        const auto it=records_.find(c);
+        if(it==records_.end())throw std::logic_error("missing retained proof premise");
+        touch(it->second);
+    }
+    void mark_gate(int a,int b,int c){
+        if(!a||!b||a==b)return;
+        mark({c,a,-b});mark({c,-a,b});mark({-c,a,b});mark({-c,-a,-b});
+    }
+    void mark_eq(int a,int b){
+        if(a==b)return;
+        if(!a){mark({-b});return;}
+        if(!b){mark({-a});return;}
+        mark({-a,b});mark({a,-b});
+    }
+    void mark_tree(int id){
+        if(!compact_||!id)return;
+        const auto n=nodes_[static_cast<Id>(id)];
+        if(!n.left&&!n.right)return;
+        mark_gate(root(n.left),root(n.right),n.root);
+        mark_tree(n.left);mark_tree(n.right);
+    }
+    void schedule(){
+        if(!compact_)return;
+        // Never delete originals, units, or the final empty clause.
+        // Keeping extra clauses is harmless: non-definition steps are RUP,
+        // and every definition pivot is new. Choose early lifetimes first
+        // without enlarging the original total proof-size limits.
+        std::vector<std::pair<Id,Id>> candidates;
+        const auto end=result_.proof.size()-1;
+        for(Id i=0;i<end;++i){
+            work_.take();
+            if(last_[i]<end&&result_.proof[i].size()>1)candidates.emplace_back(last_[i],i);
+        }
+        std::sort(candidates.begin(),candidates.end());
+        for(auto event:candidates){
+            const auto size=result_.proof[event.second].size();
+            if(result_.proof.size()+result_.deletions.size()>=max_records)break;
+            if(size>max_literals-proof_literals_)continue;
+            work_.take(1+size);proof_literals_+=size;
+            result_.deletions.push_back(event);
+        }
     }
     int gate(int a,int b) {
         if(a==0)return b;
@@ -194,11 +262,11 @@ class Certificate {
     // Exhaustive Shannon split over at most six local atoms.
     // Leaf clauses are RUP by gate propagation; each internal clause
     // is RUP by resolving the two already-proven guarded children.
-    void split(Clause& c,const Clause& atoms,Id at){
-        if(at==atoms.size()){emit(c);return;}
-        c.push_back(atoms[at]);split(c,atoms,at+1);
-        c.back()=-atoms[at];split(c,atoms,at+1);
-        c.pop_back();emit(c);
+    Id split(Clause& c,const Clause& atoms,Id at){
+        if(at==atoms.size())return emit(c);
+        c.push_back(atoms[at]);const Id left=split(c,atoms,at+1);
+        c.back()=-atoms[at];const Id right=split(c,atoms,at+1);
+        c.pop_back();const Id parent=emit(c);touch(left);touch(right);return parent;
     }
     void prove(Clause target,Clause atoms){
         atoms.erase(std::remove(atoms.begin(),atoms.end(),0),atoms.end());
@@ -213,6 +281,7 @@ class Certificate {
         struct Bits {std::uint32_t p=0,n=0;};
         std::vector<int> vars;
         std::vector<Bits> clauses;
+        std::vector<Clause> premises;
         std::uint32_t bit(int v){
             auto it=std::find(vars.begin(),vars.end(),v);
             if(it==vars.end()){
@@ -223,7 +292,7 @@ class Certificate {
         }
         void add(const Clause& c){
             Bits b;for(int l:c)(l>0?b.p:b.n)|=bit(var(l));
-            clauses.push_back(b);
+            clauses.push_back(b);premises.push_back(c);
         }
         void gate(int a,int b,int c){
             if(!a||!b||a==b)return;
@@ -254,16 +323,16 @@ class Certificate {
             assigned=t|f;return false;
         }
     };
-    void local_split(Clause& c,const Clause& atoms,Local& local){
+    Id local_split(Clause& c,const Clause& atoms,Local& local){
         work_.take();
         std::uint32_t assigned=0;
-        if(local.rup(c,assigned)){emit(c);return;}
+        if(local.rup(c,assigned))return emit(c);
         int pivot=0;
         for(int v:atoms)if(!(assigned&local.bit(v))){pivot=v;break;}
         if(!pivot)throw std::logic_error("local parity equality is not forced");
-        c.push_back(pivot);local_split(c,atoms,local);
-        c.back()=-pivot;local_split(c,atoms,local);
-        c.pop_back();emit(c);
+        c.push_back(pivot);const Id left=local_split(c,atoms,local);
+        c.back()=-pivot;const Id right=local_split(c,atoms,local);
+        c.pop_back();const Id parent=emit(c);touch(left);touch(right);return parent;
     }
     void local_prove(Clause c,Clause atoms,Local& local){
         atoms.erase(std::remove(atoms.begin(),atoms.end(),0),atoms.end());
@@ -308,6 +377,7 @@ class Certificate {
             local.eq(lr,root(l));local.eq(rr,root(r));
             local.gate(root(l),root(r),root(out));
             local_equivalent(raw,root(out),{xl,xr,yl,yr},local);
+            if(compact_)for(const auto& premise:local.premises)mark(premise);
         }
         return out;
     }
@@ -318,15 +388,29 @@ class Certificate {
         const bool value=a.value!=b.value;
         // Raw may be a simplified XOR of identical roots. If their
         // proved units disagree, the empty clause is already RUP.
-        if(!raw&&value){emit({});return {0,true};}
-        if(raw)emit({value?raw:-raw});
-        if(root(out))emit({value?root(out):-root(out)});
-        else if(value){emit({});return {0,true};}
+        if(!raw&&value)emit({});
+        else{
+            if(raw)emit({value?raw:-raw});
+            if(root(out))emit({value?root(out):-root(out)});
+            else if(value)emit({});
+        }
+        if(compact_){
+            if(root(a.node))mark({a.value?root(a.node):-root(a.node)});
+            if(root(b.node))mark({b.value?root(b.node):-root(b.node)});
+            mark_gate(root(a.node),root(b.node),raw);
+            if(raw)mark({value?raw:-raw});
+            mark_eq(raw,root(out));
+        }
         return {out,value};
     }
 public:
-    Certificate(int n,Work& work,ParityResult& result)
-        :leaves_(static_cast<Id>(n)+1),work_(work),result_(result),fresh_(n){}
+    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact)
+        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact){
+        if(compact_)for(auto c:formula.clauses){
+            work_.take(1+c.size());
+            if(c.size()<=12&&normalize(c))records_.emplace(std::move(c),original_id);
+        }
+    }
     bool build(const std::vector<Equation>& rows,const List& ids,int n){
         // Recheck the algebraic dependency independently of discovery.
         std::vector<bool> odd(static_cast<Id>(n)+1,false);bool charge=false;
@@ -344,6 +428,7 @@ public:
             const int lit=root(tree);
             if(!lit)throw std::logic_error("empty source parity row");
             prove({row.rhs?lit:-lit},row.variables);
+            mark_tree(tree);
             terms.push_back({tree,row.rhs});
         }
         while(terms.size()>1){
@@ -354,7 +439,7 @@ public:
                     auto t=combine(terms[i],terms[i+1]);
                     if(!t.node&&t.value){
                         result_.proof_variables=fresh_;result_.extensions=static_cast<std::uint64_t>(fresh_-n);
-                        return true;
+                        schedule();return true;
                     }
                     next.push_back(t);
                 }
@@ -364,13 +449,13 @@ public:
         if(terms.size()!=1||terms[0].node!=0||!terms[0].value)
             throw std::logic_error("parity dependency did not reduce to contradiction");
         emit({});result_.proof_variables=fresh_;result_.extensions=static_cast<std::uint64_t>(fresh_-n);
-        return true;
+        schedule();return true;
     }
 };
 }
 
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted){
+    const std::function<bool()>& interrupted,bool compact){
     ParityResult result;
     if(formula.variables<1||formula.variables>200000||formula.clauses.size()>1000000||budget==0||interrupted())return result;
     Work work{result.work,budget,interrupted};
@@ -382,14 +467,14 @@ ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
         if(support.empty())support=gaussian_dependency(rows,formula.variables,work);
         if(support.empty())return result;
         result.dependency_rows=support.size();
-        Certificate certificate(formula.variables,work,result);
+        Certificate certificate(formula,work,result,compact);
         if(certificate.build(rows,support,formula.variables)&&!interrupted()){
             result.refuted=true;return result;
         }
         result.abort_reason=2;
     }catch(const Stop& stop){result.abort_reason=stop.reason;}
     // Transactional failure: no partial proof is exposed to CDCL.
-    result.proof.clear();result.extensions=0;result.proof_variables=0;
+    result.proof.clear();result.deletions.clear();result.extensions=0;result.proof_variables=0;
     return result;
 }
 } // namespace satsolv

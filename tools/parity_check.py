@@ -56,16 +56,18 @@ def main():
     p.add_argument('--drat-trim',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--scale',type=int,default=0)
+    p.add_argument('--compact',action='store_true')
     a=p.parse_args()
     records=[]
+    parity_flag='--experimental-parity-compact' if a.compact else '--experimental-parity'
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
         if a.scale:
             n,cs=graph(a.scale,1,29118)
-            rec,_=run_case(a,root,n,cs,'UNSAT',['--experimental-parity','--time-limit','50'],60)
+            rec,_=run_case(a,root,n,cs,'UNSAT',[parity_flag,'--time-limit','50'],60)
             assert rec['stats']['parity_refuted']==1 and rec['stats']['conflicts']==0
             records.append(rec)
-            print('PARITY_SCALE '+json.dumps({'vertices':a.scale,'seconds':rec['seconds'],'verification_seconds':rec['verification_seconds'],'proof_bytes':rec['proof_bytes'],'extensions':rec['stats']['parity_extensions'],'records':rec['stats']['parity_proof_clauses']}),flush=True)
+            print('PARITY_SCALE '+json.dumps({'vertices':a.scale,'seconds':rec['seconds'],'verification_seconds':rec['verification_seconds'],'proof_bytes':rec['proof_bytes'],'extensions':rec['stats']['parity_extensions'],'records':rec['stats']['parity_proof_clauses'],'deletions':rec['stats']['parity_deletions']}),flush=True)
         else:
             rng=random.Random(310451)
             for i in range(80):
@@ -90,7 +92,7 @@ def main():
                 rng.shuffle(cs)
                 expected='SAT' if truth(n,cs) else 'UNSAT'
                 identity=None
-                for name,extra in [('control',[]),('parity',['--experimental-parity']),('zero',['--experimental-parity','--parity-budget','0'])]:
+                for name,extra in [('control',[]),('parity',[parity_flag]),('zero',[parity_flag,'--parity-budget','0'])]:
                     rec,current=run_case(a,root,n,cs,expected,extra,30)
                     stats=rec['stats']
                     if name=='control':identity=current

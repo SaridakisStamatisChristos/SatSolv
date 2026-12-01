@@ -20,7 +20,7 @@ def main():
         assert [x['name'] for x in arms]==names
         assert all(x['source_commit']==a.commit for x in arms[:2])
         assert len({x['binary_sha256'] for x in arms[:2]})==1
-        assert [x['flags'] for x in arms]==[common,common+['--experimental-parity'],[]]
+        assert [x['flags'] for x in arms]==[common,common+['--experimental-parity-compact'],[]]
         assert arms[2]['source_commit']=='8af8e56f174b778aef3aa45af9f739b2a5f492c2'
         assert [r['instance'] for r in d['rows']]==[x['name'] for x in expected[i::6]]
         for r,case in zip(d['rows'],expected[i::6]):

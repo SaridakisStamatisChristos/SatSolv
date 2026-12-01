@@ -1,4 +1,4 @@
-name: Algebraic parity certificate qualification
+name: Compact parity proof liveness qualification
 
 on:
   pull_request:
@@ -26,7 +26,7 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
-          python3 tools/parity_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output parity-certification.json
+          python3 tools/parity_check.py --compact --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output parity-certification.json
           python3 -c "import json; d=json.load(open('parity-certification.json')); assert d['status']=='PASS' and len(d['observations'])==240"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -52,7 +52,7 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
-          python3 tools/parity_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --scale "$SIZE" --output parity-scale.json
+          python3 tools/parity_check.py --compact --binary build/satsolv --drat-trim /tmp/drat-trim-bin --scale "$SIZE" --output parity-scale.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -94,7 +94,7 @@ jobs:
           common=['--experimental-target-phases','--search-warmup','1000000','--experimental-fast-core','--experimental-literal-cache']
           def arm(name,extra):
               return {'name':name,'kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':common+extra}
-          arms=[arm('control',[]),arm('candidate',['--experimental-parity']),{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          arms=[arm('control',[]),arm('candidate',['--experimental-parity-compact']),{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
           Path('parity-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
           PY
       - run: python3 tools/fetch_benchmarks.py --manifest parity-manifest.json --dest benchmarks/cache
