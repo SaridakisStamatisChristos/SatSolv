@@ -221,7 +221,8 @@ void check_parity(const F& f,bool expected){
     for(const auto& c:x.proof){assert(rat(db,c,x.proof_variables));db.push_back(c);}
 }
 void compact_parity_invariants(){
-    for(const auto& f:{graph(6,true),graph(8,true),F{1,{{1},{-1}}}}){
+    auto empty=graph(6,true);empty.clauses.push_back({});
+    for(const auto& f:{graph(6,true),graph(8,true),F{1,{{1},{-1}}},empty}){
         const auto r=satsolv::refute_parity(f,100000000,[]{return false;},true);
         assert(r.refuted&&!r.proof.empty()&&r.proof.back().empty());
         auto db=f.clauses;std::size_t cursor=0;

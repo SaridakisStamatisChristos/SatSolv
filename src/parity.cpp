@@ -408,7 +408,7 @@ public:
         :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact){
         if(compact_)for(auto c:formula.clauses){
             work_.take(1+c.size());
-            if(c.size()<=12&&normalize(c))records_.emplace(std::move(c),original_id);
+            if(!c.empty()&&c.size()<=12&&normalize(c))records_.emplace(std::move(c),original_id);
         }
     }
     bool build(const std::vector<Equation>& rows,const List& ids,int n){
