@@ -56,6 +56,8 @@ void usage(std::ostream& os) {
           "  --experimental-fast-core exact heap and reduction optimizations\n"
           "  --experimental-fast-bcp reuse known unassigned/value state\n"
           "  --experimental-literal-cache fast BCP with dual-polarity values\n"
+          "  --experimental-functional-cuts proof-producing Boolean cut equivalences\n"
+          "  --functional-budget <n> bounded cut extraction/composition work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
           "  --probe-start <n> first probing conflict budget (default: 1000000)\n"
@@ -115,6 +117,12 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"bva_variables_added\": " << s.bva_variables_added << ",\n"
         << "  \"bva_clauses_removed\": " << s.bva_clauses_removed << ",\n"
         << "  \"bva_literals_saved\": " << s.bva_literals_saved << ",\n"
+        << "  \"functional_work\": " << s.functional_work << ",\n"
+        << "  \"functional_definitions\": " << s.functional_definitions << ",\n"
+        << "  \"functional_compositions\": " << s.functional_compositions << ",\n"
+        << "  \"functional_equivalences\": " << s.functional_equivalences << ",\n"
+        << "  \"functional_units\": " << s.functional_units << ",\n"
+        << "  \"functional_proof_clauses\": " << s.functional_proof_clauses << ",\n"
         << "  \"congruence_equivalences\": " << s.congruence_equivalences << ",\n"
         << "  \"congruence_and_gates\": " << s.congruence_and_gates << ",\n"
         << "  \"congruence_work\": " << s.congruence_work << ",\n"
@@ -199,7 +207,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--functional-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -208,6 +216,7 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--functional-budget") config.functional_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-budget") config.bva_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-max-variables") config.bva_max_variables = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--probe-start") config.probe_start = integer_option<std::uint64_t>(value, arg);
@@ -237,6 +246,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-functional-cuts") { config.functional_cuts = true; continue; }
             if (arg == "--experimental-literal-cache") { config.fast_bcp = true; config.literal_cache = true; continue; }
             if (arg == "--experimental-simplify") { config.simplify = true; continue; }
             if (arg == "--experimental-binary-minimize") { config.binary_minimize = true; continue; }
