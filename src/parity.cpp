@@ -255,6 +255,7 @@ class Certificate {
         if(lrat_){rat_hints={-lrat_id({c,a,-b}),-lrat_id({c,-a,b})};
             std::sort(rat_hints.begin(),rat_hints.end(),[](int x,int y){return -x < -y;});}
         emit({-c,a,b},true,rat_hints);emit({-c,-a,-b},true,rat_hints);
+        if(lrat_){mark({c,a,-b});mark({c,-a,b});}
         gate_cache_.emplace(key,c);
         return c;
     }
