@@ -155,11 +155,11 @@ public:
     void run(){
         for(auto c:input_.clauses){
             work_.take(1+c.size());
-            if(c.empty()||c.size()>5||!normalized(c))continue;
             for(int l:c){
                 const auto magnitude=l<0?-static_cast<std::int64_t>(l):l;
                 if(magnitude<=0||magnitude>input_.variables)throw std::invalid_argument("functional literal range");
             }
+            if(c.empty()||c.size()>5||!normalized(c))continue;
             const auto id=clauses_.size();
             for(int l:c)occurrences_[static_cast<Id>(var(l))].push_back(id);
             known_.insert(c);clauses_.push_back(std::move(c));
