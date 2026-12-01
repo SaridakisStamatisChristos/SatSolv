@@ -58,6 +58,7 @@ struct SolverConfig {
     bool fast_core = false;
     bool fast_bcp = false;
     bool literal_cache = false;
+    bool learning_rate_branching = false;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
     std::uint64_t probe_start = 1000000;
@@ -129,6 +130,7 @@ struct SolverStats {
     std::uint64_t bva_variables_added = 0;
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
+    std::uint64_t lrb_rewards = 0, lrb_participations = 0, lrb_decisions = 0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;
     std::array<std::uint64_t, 16> birth_lbd_histogram{};
@@ -198,6 +200,8 @@ private:
     std::vector<std::size_t> trail_lim_;
     std::size_t qhead_ = 0;
     std::vector<double> activity_;
+    std::vector<std::uint64_t> lrb_assigned_, lrb_count_, lrb_stamp_;
+    double lrb_alpha_ = 0.4;
     std::vector<std::uint64_t> heap_rank_;
     std::vector<std::uint8_t> decision_enabled_;
     std::vector<std::int8_t> saved_phase_;

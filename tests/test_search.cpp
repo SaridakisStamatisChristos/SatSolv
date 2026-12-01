@@ -1,11 +1,40 @@
 #include "satsolv/solver.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <limits>
 
 namespace satsolv {
 struct SolverSearchTestAccess {
+    static void learning_rate_invariants() {
+        SolverConfig config;config.learning_rate_branching=true;
+        config.literal_cache=true;config.fast_core=true;
+        Solver solver(config);solver.reset(3);
+        solver.order_heap_.update(1,true);solver.order_heap_.update(2,true);
+        solver.trail_lim_.push_back(0);
+        assert(solver.enqueue(1,-1));assert(solver.enqueue(-2,-1));
+        solver.stats_.conflicts=1;solver.bump_variable(1);solver.bump_variable(1);
+        solver.stats_.conflicts=2;solver.bump_variable(2);
+        solver.stats_.conflicts=4;solver.bump_variable(1);
+        solver.cancel_until(0);
+        assert(solver.stats_.lrb_participations==3&&solver.stats_.lrb_rewards==2);
+        assert(std::abs(solver.activity_[1]-0.2)<1e-12);
+        assert(std::abs(solver.activity_[2]-0.1)<1e-12);
+        assert(solver.pick_branch_lit()==1);
+        solver.trail_lim_.push_back(0);assert(solver.enqueue(1,-1));solver.cancel_until(0);
+        assert(std::abs(solver.activity_[1]-0.2)<1e-12&&solver.stats_.lrb_rewards==2);
+        for(int i=0;i<500000;++i)solver.decay_activities();
+        assert(solver.lrb_alpha_==0.06);
+        solver.reset(3);assert(solver.lrb_alpha_==0.4&&solver.stats_.lrb_rewards==0);
+        Formula php;php.variables=30;
+        for(int i=0;i<6;++i){std::vector<int> c;for(int j=1;j<=5;++j)c.push_back(i*5+j);php.clauses.push_back(c);}
+        for(int j=1;j<=5;++j)for(int i=0;i<6;++i)for(int k=i+1;k<6;++k)php.clauses.push_back({-(i*5+j),-(k*5+j)});
+        const auto a=solver.solve(php),b=solver.solve(php);
+        assert(a.result==SolveResult::Unsat&&b.result==SolveResult::Unsat);
+        assert(a.stats.lrb_rewards>0&&a.stats.lrb_participations>0&&a.stats.lrb_decisions>0);
+        assert(a.stats.conflicts==b.stats.conflicts&&a.stats.lrb_rewards==b.stats.lrb_rewards);
+    }
     static void scores_and_tiers() {
         SolverConfig config; config.rank_lbd = true;
         Solver solver(config); solver.reset(3);
@@ -156,6 +185,7 @@ struct SolverSearchTestAccess {
 }
 
 int main() {
+    satsolv::SolverSearchTestAccess::learning_rate_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();

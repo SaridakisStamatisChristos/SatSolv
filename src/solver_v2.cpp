@@ -105,6 +105,11 @@ void Solver::reset(int variables) {
     trail_lim_.clear();
     qhead_ = 0;
     activity_.assign(static_cast<std::size_t>(variables + 1), 0.0);
+    lrb_assigned_.clear(); lrb_count_.clear(); lrb_stamp_.clear(); lrb_alpha_ = 0.4;
+    if (config_.learning_rate_branching) {
+        lrb_assigned_.assign(activity_.size(),0); lrb_count_.assign(activity_.size(),0);
+        lrb_stamp_.assign(activity_.size(),0);
+    }
     heap_rank_.resize(static_cast<std::size_t>(variables + 1));
     decision_enabled_.assign(static_cast<std::size_t>(variables + 1), 1);
     for (int v = 1; v <= variables; ++v)
@@ -234,6 +239,10 @@ void Solver::enqueue_unassigned(int lit, int reason) {
     if (config_.literal_cache) {
         literal_values_[static_cast<std::size_t>(lit_index(lit))] = 1;
         literal_values_[static_cast<std::size_t>(lit_index(-lit))] = 0;
+    }
+    if (config_.learning_rate_branching) {
+        const auto i=static_cast<std::size_t>(v);
+        lrb_assigned_[i]=stats_.conflicts; lrb_count_[i]=0; lrb_stamp_[i]=stats_.conflicts;
     }
     levels_[static_cast<std::size_t>(v)] = decision_level();
     reasons_[static_cast<std::size_t>(v)] = reason;
@@ -547,6 +556,17 @@ void Solver::cancel_until(int level) {
             if (c.reason_refs == 0) throw std::logic_error("reason reference underflow");
             --c.reason_refs;
         }
+        if (config_.learning_rate_branching) {
+            const auto idx=static_cast<std::size_t>(v);
+            const auto lifetime=stats_.conflicts-lrb_assigned_[idx];
+            // Inprocessing's temporary assignments have no conflict exposure.
+            if (lifetime>0) {
+                const double reward=static_cast<double>(lrb_count_[idx])/static_cast<double>(lifetime);
+                if (reward<0.0||reward>1.0) throw std::logic_error("LRB participation exceeds lifetime");
+                activity_[idx]+=(reward-activity_[idx])*lrb_alpha_;
+                ++stats_.lrb_rewards;
+            }
+        }
         assigns_[static_cast<std::size_t>(v)] = -1;
         if (config_.literal_cache) {
             literal_values_[static_cast<std::size_t>(lit_index(lit))] = -1;
@@ -567,6 +587,7 @@ int Solver::pick_branch_lit() {
     while (!order_heap_.empty()) {
         const int v = order_heap_.pop();
         if (assigns_[static_cast<std::size_t>(v)] != -1 || decision_enabled_[static_cast<std::size_t>(v)] == 0) continue;
+        if (config_.learning_rate_branching) ++stats_.lrb_decisions;
         if (config_.target_phases && search_active_ && target_phase_[static_cast<std::size_t>(v)] >= 0) {
             ++stats_.target_decisions;
             return target_phase_[static_cast<std::size_t>(v)] != 0 ? v : -v;
@@ -665,6 +686,14 @@ void Solver::rescale_activities() {
 }
 
 void Solver::bump_variable(int variable) {
+    if (config_.learning_rate_branching) {
+        const auto i=static_cast<std::size_t>(variable);
+        // Conflict-graph participation is counted at most once per conflict.
+        if (assigns_[i]>=0 && levels_[i]>0 && lrb_stamp_[i]!=stats_.conflicts) {
+            lrb_stamp_[i]=stats_.conflicts; ++lrb_count_[i]; ++stats_.lrb_participations;
+        }
+        return;
+    }
     activity_[static_cast<std::size_t>(variable)] += var_inc_;
     if (activity_[static_cast<std::size_t>(variable)] > 1e100) rescale_activities();
     if (decision_enabled_[static_cast<std::size_t>(variable)] != 0) order_heap_.update(variable, config_.fast_core);
@@ -675,7 +704,8 @@ void Solver::bump_variable(int variable) {
 }
 
 void Solver::decay_activities() {
-    var_inc_ /= config_.var_decay;
+    if (config_.learning_rate_branching) lrb_alpha_=std::max(0.06,lrb_alpha_-0.000001);
+    else var_inc_ /= config_.var_decay;
     clause_inc_ /= config_.clause_decay;
     if (clause_inc_ > 1e100) {
         for (int cid : learnt_ids_) clauses_[static_cast<std::size_t>(cid)].activity *= 1e-100;
@@ -1131,6 +1161,12 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     }
 
     if (!initial_activity.empty()) activity_.swap(initial_activity);
+    if (config_.learning_rate_branching) {
+        // Bounded occurrence prior preserves initial ordering without swamping
+        // subsequent rewards, which are always in [0,1].
+        const double maximum=*std::max_element(activity_.begin(),activity_.end());
+        if (maximum>0.0) for (double& value:activity_) value=0.05*(value/maximum);
+    }
     order_heap_.reset(activity_, heap_rank_);
     for (int v = 1; v <= nvars_; ++v) {
         if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);
