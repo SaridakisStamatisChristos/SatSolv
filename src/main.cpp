@@ -53,6 +53,7 @@ void usage(std::ostream& os) {
           "  --experimental-root-probe learn bounded watched-propagation implications\n"
           "  --experimental-bva  bounded clause variable addition (RAT proof)\n"
           "  --experimental-bva-multicenter expand complete BVA rectangles\n"
+          "  --experimental-bva-groups factor complete multi-literal group rectangles\n"
           "  --experimental-fast-core exact heap and reduction optimizations\n"
           "  --experimental-fast-bcp reuse known unassigned/value state\n"
           "  --experimental-literal-cache fast BCP with dual-polarity values\n"
@@ -235,6 +236,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-root-probe") { config.root_probe = true; continue; }
             if (arg == "--experimental-bva") { config.experimental_bva = true; continue; }
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
+            if (arg == "--experimental-bva-groups") { config.experimental_bva = true; config.bva_general_groups = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
             if (arg == "--experimental-literal-cache") { config.fast_bcp = true; config.literal_cache = true; continue; }

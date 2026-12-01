@@ -30,4 +30,10 @@ BvaResult factor_bounded_bva(
     const std::function<bool()>& interrupted,
     bool expand_centers = false);
 
+// Complete rectangles of disjunctive groups, not just single-literal centers.
+BvaResult factor_general_bva(
+    const Formula& input, std::uint64_t budget, std::uint64_t max_variables,
+    const std::function<void(const std::vector<int>&)>& emit,
+    const std::function<bool()>& interrupted);
+
 } // namespace satsolv

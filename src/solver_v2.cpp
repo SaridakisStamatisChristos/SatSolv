@@ -1015,9 +1015,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     BvaResult factored;
     std::vector<std::vector<int>> bva_additions;
     if (config_.experimental_bva) {
-        factored = factor_bounded_bva(formula, config_.bva_budget, config_.bva_max_variables,
-            [&bva_additions](const std::vector<int>& clause) { bva_additions.push_back(clause); },
-            [this]() { return timed_out(); }, config_.bva_multicenter);
+        const auto emit = [&bva_additions](const std::vector<int>& clause) { bva_additions.push_back(clause); };
+        const auto stop = [this]() { return timed_out(); };
+        if (config_.bva_general_groups)
+            factored = factor_general_bva(formula, config_.bva_budget, config_.bva_max_variables, emit, stop);
+        else
+            factored = factor_bounded_bva(formula, config_.bva_budget, config_.bva_max_variables,
+                                         emit, stop, config_.bva_multicenter);
     }
     const Formula& bva_input = factored.applied ? factored.formula : formula;
     if (proof_.is_open()) proof_.close();

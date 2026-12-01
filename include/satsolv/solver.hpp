@@ -55,6 +55,7 @@ struct SolverConfig {
     bool root_probe = false;
     bool experimental_bva = false;
     bool bva_multicenter = false;
+    bool bva_general_groups = false;
     bool fast_core = false;
     bool fast_bcp = false;
     bool literal_cache = false;
