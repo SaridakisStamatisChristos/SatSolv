@@ -32,9 +32,13 @@ endif()
 
 add_executable(satsolv src/main.cpp)
 target_link_libraries(satsolv PRIVATE satsolv_core)
+add_executable(satsolv_parity_lrat src/parity_lrat_main.cpp)
+target_link_libraries(satsolv_parity_lrat PRIVATE satsolv_core)
 if (NOT MSVC AND SATSOLV_ENABLE_SANITIZERS)
   target_compile_options(satsolv PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(satsolv PRIVATE -fsanitize=address,undefined)
+  target_compile_options(satsolv_parity_lrat PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(satsolv_parity_lrat PRIVATE -fsanitize=address,undefined)
 endif()
 
 include(CTest)

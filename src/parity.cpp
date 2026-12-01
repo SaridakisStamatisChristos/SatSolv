@@ -139,7 +139,9 @@ class Certificate {
     ParityResult& result_;
     int fresh_;
     std::uint64_t proof_literals_=0;
-    bool compact_;
+    bool compact_,lrat_;
+    int originals_;
+    std::uint64_t hint_count_=0;
     static constexpr Id original_id=std::numeric_limits<Id>::max();
     struct ClauseHash {
         std::size_t operator()(const Clause& c)const noexcept{
@@ -149,6 +151,7 @@ class Certificate {
         }
     };
     std::unordered_map<Clause,Id,ClauseHash> records_;
+    std::unordered_map<Clause,int,ClauseHash> original_ids_;
     std::vector<Id> last_;
     int root(int node)const{return nodes_[static_cast<Id>(node)].root;}
     static bool normalize(Clause& c){
@@ -156,7 +159,18 @@ class Certificate {
         for(int l:c)if(std::binary_search(c.begin(),c.end(),-l))return false;
         return true;
     }
-    Id emit(Clause c,bool definition=false){
+    int lrat_id(Clause c)const{
+        if(!normalize(c))throw std::logic_error("LRAT tautological premise");
+        const auto it=records_.find(c);
+        if(it==records_.end())throw std::logic_error("missing LRAT premise");
+        if(it->second==original_id){
+            const auto o=original_ids_.find(c);
+            if(o==original_ids_.end())throw std::logic_error("missing LRAT original ID");
+            return o->second;
+        }
+        return originals_+1+static_cast<int>(it->second);
+    }
+    Id emit(Clause c,bool definition=false,std::vector<int> hints={}){
         work_.take(1+c.size());
         Clause key;
         if(compact_){key=c;if(!normalize(key))return original_id;
@@ -165,6 +179,12 @@ class Certificate {
         if(!definition&&!normalize(c))return original_id;
         if(result_.proof.size()>=max_records||c.size()>max_literals-proof_literals_)throw Stop{3};
         const Id id=result_.proof.size();
+        if(lrat_){
+            if(!definition&&hints.empty())throw std::logic_error("missing LRAT RUP hints");
+            if(hints.size()>48000000-hint_count_)throw Stop{3};
+            work_.take(hints.size());hint_count_+=hints.size();
+            result_.hints.push_back(std::move(hints));
+        }
         if(compact_){records_.emplace(std::move(key),id);last_.push_back(id);}
         proof_literals_+=c.size();result_.proof.push_back(std::move(c));
         result_.attempted_records=result_.proof.size();result_.attempted_literals=proof_literals_;
@@ -231,7 +251,11 @@ class Certificate {
         // The fresh first literal is the RAT pivot. Opposite-pivot
         // resolvents of the definition are tautologies.
         emit({c,a,-b},true);emit({c,-a,b},true);
-        emit({-c,a,b},true);emit({-c,-a,-b},true);
+        std::vector<int> rat_hints;
+        if(lrat_){rat_hints={-lrat_id({c,a,-b}),-lrat_id({c,-a,b})};
+            std::sort(rat_hints.begin(),rat_hints.end(),[](int x,int y){return -x < -y;});}
+        emit({-c,a,b},true,rat_hints);emit({-c,-a,-b},true,rat_hints);
+        if(lrat_){mark({c,a,-b});mark({c,-a,b});}
         gate_cache_.emplace(key,c);
         return c;
     }
@@ -304,18 +328,20 @@ class Certificate {
             if(!b){add({-a});return;}
             add({-a,b});add({a,-b});
         }
-        bool rup(const Clause& c,std::uint32_t& assigned){
+        bool rup(const Clause& c,std::uint32_t& assigned,List* hints=nullptr){
             std::uint32_t t=0,f=0;
             for(int l:c)(l>0?f:t)|=bit(var(l));
             if(t&f)return true;
             bool changed=true;
             while(changed){
                 changed=false;
-                for(auto b:clauses){
+                for(Id i=0;i<clauses.size();++i){
+                    const auto b=clauses[i];
                     if((b.p&t)||(b.n&f))continue;
                     const auto free=(b.p|b.n)&~(t|f);
-                    if(!free)return true;
+                    if(!free){if(hints)hints->push_back(i);return true;}
                     if((free&(free-1U))!=0)continue;
+                    if(hints)hints->push_back(i);
                     if(b.p&free)t|=free;else f|=free;
                     changed=true;
                 }
@@ -326,13 +352,39 @@ class Certificate {
     Id local_split(Clause& c,const Clause& atoms,Local& local){
         work_.take();
         std::uint32_t assigned=0;
-        if(local.rup(c,assigned))return emit(c);
+        List trail;
+        if(local.rup(c,assigned,lrat_?&trail:nullptr)){
+            std::vector<int> hints;
+            if(lrat_)for(Id id:trail)hints.push_back(lrat_id(local.premises[id]));
+            return emit(c,false,std::move(hints));
+        }
         int pivot=0;
         for(int v:atoms)if(!(assigned&local.bit(v))){pivot=v;break;}
         if(!pivot)throw std::logic_error("local parity equality is not forced");
         c.push_back(pivot);const Id left=local_split(c,atoms,local);
+        std::vector<int> hints;
+        if(lrat_)hints.push_back(lrat_id(c));
         c.back()=-pivot;const Id right=local_split(c,atoms,local);
-        c.pop_back();const Id parent=emit(c);touch(left);touch(right);return parent;
+        if(lrat_)hints.push_back(lrat_id(c));
+        c.pop_back();const Id parent=emit(c,false,std::move(hints));touch(left);touch(right);return parent;
+    }
+    void local_tree(int id,Local& local){
+        if(!id)return;
+        const auto n=nodes_[static_cast<Id>(id)];
+        if(!n.left&&!n.right)return;
+        local_tree(n.left,local);local_tree(n.right,local);
+        local.gate(root(n.left),root(n.right),n.root);
+    }
+    void local_row(const Equation& row,int tree){
+        Local local;local_tree(tree,local);
+        for(unsigned mask=0;mask<(1U<<row.variables.size());++mask){
+            if(((std::popcount(mask)&1)!=0)==row.rhs)continue;
+            Clause c;for(Id j=0;j<row.variables.size();++j)
+                c.push_back((mask&(1U<<j))?-row.variables[j]:row.variables[j]);
+            local.add(c);
+        }
+        const int r=root(tree);local_prove({row.rhs?r:-r},row.variables,local);
+        if(compact_)for(const auto& premise:local.premises)mark(premise);
     }
     void local_prove(Clause c,Clause atoms,Local& local){
         atoms.erase(std::remove(atoms.begin(),atoms.end(),0),atoms.end());
@@ -388,7 +440,19 @@ class Certificate {
         const bool value=a.value!=b.value;
         // Raw may be a simplified XOR of identical roots. If their
         // proved units disagree, the empty clause is already RUP.
-        if(!raw&&value)emit({});
+        if(lrat_){
+            Local local;
+            if(root(a.node))local.add({a.value?root(a.node):-root(a.node)});
+            if(root(b.node))local.add({b.value?root(b.node):-root(b.node)});
+            local.gate(root(a.node),root(b.node),raw);local.eq(raw,root(out));
+            if(!raw&&value)local_prove({}, {},local);
+            else{
+                if(raw){Clause unit{value?raw:-raw};local_prove(unit,{},local);local.add(unit);}
+                if(root(out))local_prove({value?root(out):-root(out)},{},local);
+                else if(value)local_prove({}, {},local);
+            }
+            for(const auto& premise:local.premises)mark(premise);
+        }else if(!raw&&value)emit({});
         else{
             if(raw)emit({value?raw:-raw});
             if(root(out))emit({value?root(out):-root(out)});
@@ -404,11 +468,14 @@ class Certificate {
         return {out,value};
     }
 public:
-    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact)
-        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact){
-        if(compact_)for(auto c:formula.clauses){
-            work_.take(1+c.size());
-            if(!c.empty()&&c.size()<=12&&normalize(c))records_.emplace(std::move(c),original_id);
+    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact,bool lrat)
+        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact||lrat),lrat_(lrat),originals_(static_cast<int>(formula.clauses.size())){
+        if(compact_)for(Id i=0;i<formula.clauses.size();++i){
+            auto c=formula.clauses[i];work_.take(1+c.size());
+            const auto old_size=c.size();
+            if(c.empty()||c.size()>12||!normalize(c)||(lrat_&&old_size!=c.size()))continue;
+            if(lrat_)original_ids_.emplace(c,static_cast<int>(i)+1);
+            records_.emplace(std::move(c),original_id);
         }
     }
     bool build(const std::vector<Equation>& rows,const List& ids,int n){
@@ -427,8 +494,8 @@ public:
             for(int v:row.variables)tree=merge(tree,singleton(v,1,n));
             const int lit=root(tree);
             if(!lit)throw std::logic_error("empty source parity row");
-            prove({row.rhs?lit:-lit},row.variables);
-            mark_tree(tree);
+            if(lrat_)local_row(row,tree);
+            else{prove({row.rhs?lit:-lit},row.variables);mark_tree(tree);}
             terms.push_back({tree,row.rhs});
         }
         while(terms.size()>1){
@@ -448,6 +515,7 @@ public:
         }
         if(terms.size()!=1||terms[0].node!=0||!terms[0].value)
             throw std::logic_error("parity dependency did not reduce to contradiction");
+        if(lrat_)throw std::logic_error("missing explicit local contradiction");
         emit({});result_.proof_variables=fresh_;result_.extensions=static_cast<std::uint64_t>(fresh_-n);
         schedule();return true;
     }
@@ -455,7 +523,7 @@ public:
 }
 
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted,bool compact){
+    const std::function<bool()>& interrupted,bool compact,bool lrat){
     ParityResult result;
     if(formula.variables<1||formula.variables>200000||formula.clauses.size()>1000000||budget==0||interrupted())return result;
     Work work{result.work,budget,interrupted};
@@ -467,14 +535,14 @@ ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
         if(support.empty())support=gaussian_dependency(rows,formula.variables,work);
         if(support.empty())return result;
         result.dependency_rows=support.size();
-        Certificate certificate(formula,work,result,compact);
+        Certificate certificate(formula,work,result,compact,lrat);
         if(certificate.build(rows,support,formula.variables)&&!interrupted()){
             result.refuted=true;return result;
         }
         result.abort_reason=2;
     }catch(const Stop& stop){result.abort_reason=stop.reason;}
     // Transactional failure: no partial proof is exposed to CDCL.
-    result.proof.clear();result.deletions.clear();result.extensions=0;result.proof_variables=0;
+    result.proof.clear();result.deletions.clear();result.hints.clear();result.extensions=0;result.proof_variables=0;
     return result;
 }
 } // namespace satsolv
