@@ -1,0 +1,38 @@
+name: Structural failure attribution v10
+on:
+  pull_request:
+    paths:
+      - tools/structure_audit_v10.py
+      - .github/workflows/structure-audit-v10.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [or_randxor_k3_n520_m520.cnf,minxor128.cnf,posixpath__joinrealpath_13.cnf,brent_69_0.05.cnf,SAT_dat.k10.cnf,mchess16-mixed-35percent-blocked.cnf]
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          case=next(x for x in full['instances'] if x['name']==os.environ['CASE'])
+          Path('structure-manifest.json').write_text(json.dumps({'count':1,'instances':[case]}))
+          PY
+          python3 tools/fetch_benchmarks.py --manifest structure-manifest.json --dest benchmarks/cache
+          python3 tools/structure_audit_v10.py --manifest structure-manifest.json --root benchmarks/cache --output structure.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: structure-${{ matrix.case }}
+          path: structure.json
+          if-no-files-found: warn
