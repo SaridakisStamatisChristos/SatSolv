@@ -143,7 +143,7 @@ void Solver::reset(int variables) {
     vivify_ignored_ = -1;
     vivify_left_ = 0;
     next_vivify_ = 2000;
-    probing_ = false; probe_left_ = 0; next_probe_ = config_.probe_start;
+    probing_ = false; probe_left_ = 0; next_probe_ = config_.lifted_probe&&config_.probe_start==0?32768:config_.probe_start;
     for (int v = 1; v <= variables; ++v) {
         if (config_.seed != 1) saved_phase_[static_cast<std::size_t>(v)] = static_cast<std::int8_t>(seed_hash(heap_rank_[static_cast<std::size_t>(v)]) & 1ULL);
         order_heap_.update(v, config_.fast_core);
@@ -377,7 +377,112 @@ template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
     return -1;
 }
 
+// Two-sided root lookahead. Both trails are temporary. Each observed
+// consequence is justified by UP under its assumption, even on a
+// propagation budget stop. A common consequence becomes a RUP unit
+// after emitting the two guarded implications; opposite consequences
+// yield a certified signed equivalence. No guessed consequence is used.
+int Solver::probe_lifted(std::uint64_t budget){
+    ProfileScope profile(*this,ProfilePhase::Inprocessing);
+    if(decision_level()!=0)throw std::logic_error("lifted probing requires root");
+    if(!budget||nvars_>200000||timed_out())return timed_out()?-2:-1;
+    int conflict=propagate();
+    if(conflict!=-1)return conflict;
+    ++stats_.probe_rounds;
+    const auto phases=saved_phase_;
+    std::vector<int> candidates;
+    while(!order_heap_.empty()&&candidates.size()<256){
+        const int v=order_heap_.pop();
+        if(assigns_[static_cast<std::size_t>(v)]<0&&decision_enabled_[static_cast<std::size_t>(v)])candidates.push_back(v);
+    }
+    for(int v:candidates)order_heap_.update(v,config_.fast_core);
+    probe_left_=budget;
+    const auto charge=[&](){
+        if(!probe_left_)return false;
+        --probe_left_;++stats_.probe_work;
+        return (stats_.probe_work&1023U)!=0U||!timed_out();
+    };
+    std::vector<std::int8_t> first(static_cast<std::size_t>(nvars_)+1,0);
+    std::vector<int> touched,common,opposite;
+    auto binary_present=[&](int a,int b){
+        for(const auto& edge:binary_watches_[static_cast<std::size_t>(lit_index(a))]){
+            if(!charge())return true; // conservative skip on exhaustion
+            if(edge.implied==b)return true;
+        }
+        return false;
+    };
+    auto add_binary=[&](int a,int b){
+        std::vector<int> c{a,b};log_clause(c);add_clause(c,true,2);
+        ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[2];++stats_.probe_binaries;
+    };
+    auto add_unit=[&](int lit){
+        std::vector<int> c{lit};log_clause(c);const int id=add_clause(c,true,1);
+        ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[1];++stats_.probe_units;
+        if(!enqueue(lit,id))return id;
+        return propagate();
+    };
+    for(int v:candidates){
+        if(!probe_left_||timed_out())break;
+        if(assigns_[static_cast<std::size_t>(v)]>=0)continue;
+        touched.clear();common.clear();opposite.clear();
+        bool failed=false;
+        for(int sign:{1,-1}){
+            if(!probe_left_||timed_out())break;
+            const auto root_end=trail_.size();const int assumption=sign*v;
+            trail_lim_.push_back(root_end);
+            if(!enqueue(assumption,-1))throw std::logic_error("invalid lifted assumption");
+            ++stats_.probe_attempts;
+            probing_=true;conflict=propagate_budgeted();probing_=false;
+            if(conflict<0&&conflict!=-2){
+                for(std::size_t i=root_end+1;i<trail_.size();++i){
+                    if(!charge())break;
+                    const int lit=trail_[i];const auto vi=static_cast<std::size_t>(var(lit));
+                    const std::int8_t value=lit>0?1:-1;
+                    if(sign>0){first[vi]=value;touched.push_back(var(lit));}
+                    else if(first[vi]==value&&common.size()<64)common.push_back(lit);
+                    else if(first[vi]==-value&&opposite.size()<32)opposite.push_back(-lit);
+                }
+            }
+            cancel_until(0);saved_phase_=phases;
+            if(conflict==-2){for(int w:touched)first[static_cast<std::size_t>(w)]=0;return -2;}
+            if(conflict>=0){
+                ++stats_.lifted_failed;failed=true;
+                conflict=add_unit(-assumption);
+                if(conflict!=-1)return conflict;
+                break;
+            }
+            if(sign<0)++stats_.lifted_pairs;
+        }
+        for(int w:touched)first[static_cast<std::size_t>(w)]=0;
+        if(failed)continue;
+        // The root may gain units between candidates, but no root changes
+        // occur between the two probes of a given candidate. Emit both
+        // guarded premises before their resolvent; they need not enter
+        // solver watches for unit lifting.
+        for(int lit:common){
+            if(!charge()||timed_out())break;
+            if(value_lit(lit)==1)continue;
+            log_clause({-v,lit});log_clause({v,lit});
+            ++stats_.lifted_units;
+            conflict=add_unit(lit);if(conflict!=-1)return conflict;
+        }
+        if(assigns_[static_cast<std::size_t>(v)]>=0)continue;
+        for(int lit:opposite){
+            if(!probe_left_||timed_out())break;
+            if(value_lit(lit)>=0)continue;
+            const bool a=binary_present(-v,lit);
+            const bool b=binary_present(v,-lit);
+            if(!probe_left_||timed_out())break;
+            if(!a)add_binary(-v,lit);
+            if(!b)add_binary(v,-lit);
+            if(!a||!b)++stats_.lifted_equivalences;
+        }
+    }
+    return timed_out()?-2:-1;
+}
+
 int Solver::probe_database(std::uint64_t budget) {
+    if(config_.lifted_probe)return probe_lifted(budget);
     ProfileScope profile(*this, ProfilePhase::Inprocessing);
     if (decision_level() != 0) throw std::logic_error("probing requires root level");
     if (budget == 0 || nvars_ > 200000 || timed_out()) return timed_out() ? -2 : -1;
@@ -753,7 +858,7 @@ void Solver::minimize_clause(std::vector<int>& clause) {
     minimize_scratch_.clear();
     if (minimize_scratch_.capacity() < clause.size()) minimize_scratch_.reserve(clause.size());
     minimize_scratch_.push_back(clause[0]);
-    std::uint64_t deep_budget=config_.deep_minimize?config_.deep_minimize_budget:0;
+    std::uint64_t deep_budget=config_.deep_minimize&&stats_.conflicts>=config_.deep_minimize_start?config_.deep_minimize_budget:0;
 
     for (std::size_t i = 1; i < clause.size(); ++i) {
         const int q = clause[i];
