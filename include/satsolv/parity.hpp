@@ -1,0 +1,18 @@
+#pragma once
+#include "satsolv/parser.hpp"
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+namespace satsolv {
+struct ParityResult {
+    bool refuted=false;
+    int proof_variables=0;
+    std::uint64_t work=0, equations=0, dependency_rows=0, extensions=0;
+    std::vector<std::vector<int>> proof;
+};
+// Only a fully constructed extended-resolution contradiction is accepted.
+// No SAT or UNSAT conclusion from incomplete clause recognition or a budget stop.
+ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
+    const std::function<bool()>& interrupted);
+}
