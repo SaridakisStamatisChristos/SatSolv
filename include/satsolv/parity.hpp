@@ -9,6 +9,8 @@ struct ParityResult {
     bool refuted=false;
     int proof_variables=0;
     std::uint64_t work=0, equations=0, dependency_rows=0, extensions=0;
+    std::uint64_t attempted_records=0, attempted_literals=0;
+    unsigned abort_reason=0;
     std::vector<std::vector<int>> proof;
 };
 // Only a fully constructed extended-resolution contradiction is accepted.

@@ -36,7 +36,9 @@ def run_case(a,root,n,cs,expected,extra,seconds):
          '--experimental-fast-core','--experimental-literal-cache',*extra]
     record=benchmark.run_cmd(cmd,seconds,4*1024**3)
     result='TIMEOUT' if record['timed_out'] else benchmark.classify(record['stdout'])
-    if result!=expected:raise RuntimeError(f'expected {expected}, got {result}: {record["stderr"]}')
+    if result!=expected:
+        if stats.exists(): print('PARITY_FAILURE_ACTIVITY '+stats.read_text(),flush=True)
+        raise RuntimeError(f'expected {expected}, got {result}: {record["stderr"]}')
     data=json.loads(stats.read_text())
     assert data['proof_bytes']==proof.stat().st_size
     start=time.monotonic()
@@ -60,7 +62,7 @@ def main():
         root=Path(td)
         if a.scale:
             n,cs=graph(a.scale,1,29118)
-            rec,_=run_case(a,root,n,cs,'UNSAT',['--experimental-parity'],60)
+            rec,_=run_case(a,root,n,cs,'UNSAT',['--experimental-parity','--time-limit','50'],60)
             assert rec['stats']['parity_refuted']==1 and rec['stats']['conflicts']==0
             records.append(rec)
             print('PARITY_SCALE '+json.dumps({'vertices':a.scale,'seconds':rec['seconds'],'verification_seconds':rec['verification_seconds'],'proof_bytes':rec['proof_bytes'],'extensions':rec['stats']['parity_extensions'],'records':rec['stats']['parity_proof_clauses']}),flush=True)

@@ -1019,6 +1019,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
         stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();
+        stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path){
             proof_.open(*proof_path,std::ios::out|std::ios::trunc|std::ios::binary);
             if(!proof_)throw std::runtime_error("cannot open parity proof output");
@@ -1050,6 +1051,8 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (config_.profile_core) profile_last_ = start_time_;
     stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
     stats_.parity_dependency_rows=parity.dependency_rows;
+    stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
+    stats_.parity_abort_reason=parity.abort_reason;
     stats_.bva_work = factored.work;
     stats_.bva_variables_added = factored.variables_added;
     stats_.bva_clauses_removed = factored.clauses_removed;

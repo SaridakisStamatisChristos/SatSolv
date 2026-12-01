@@ -19,16 +19,16 @@ using Id=std::size_t;
 using List=std::vector<Id>;
 constexpr std::size_t max_records=4000000;
 constexpr std::uint64_t max_literals=24000000;
-struct Stop {};
+struct Stop { unsigned reason; };
 struct Work {
     std::uint64_t& used;
     std::uint64_t cap;
     const std::function<bool()>& stop;
     std::uint64_t next_check=0;
     void take(std::uint64_t cost=1) {
-        if(cost>cap-used)throw Stop{};
+        if(cost>cap-used)throw Stop{1};
         used+=cost;
-        if(used>=next_check){next_check=used+1024;if(stop())throw Stop{};}
+        if(used>=next_check){next_check=used+1024;if(stop())throw Stop{2};}
     }
 };
 struct Equation {Clause variables;bool rhs=false;};
@@ -142,13 +142,14 @@ class Certificate {
     int root(int node)const{return nodes_[static_cast<Id>(node)].root;}
     void emit(Clause c,bool definition=false){
         work_.take(1+c.size());
-        if(result_.proof.size()>=max_records||c.size()>max_literals-proof_literals_)throw Stop{};
+        if(result_.proof.size()>=max_records||c.size()>max_literals-proof_literals_)throw Stop{3};
         if(!definition){
             std::sort(c.begin(),c.end());
             c.erase(std::unique(c.begin(),c.end()),c.end());
             for(int l:c)if(std::binary_search(c.begin(),c.end(),-l))return;
         }
         proof_literals_+=c.size();result_.proof.push_back(std::move(c));
+        result_.attempted_records=result_.proof.size();result_.attempted_literals=proof_literals_;
     }
     int gate(int a,int b) {
         if(a==0)return b;
@@ -157,7 +158,7 @@ class Certificate {
         const auto key=pair_key(a,b);
         const auto found=gate_cache_.find(key);
         if(found!=gate_cache_.end())return found->second;
-        if(fresh_>=std::numeric_limits<int>::max()/2-1)throw Stop{};
+        if(fresh_>=std::numeric_limits<int>::max()/2-1)throw Stop{4};
         const int c=++fresh_;
         // The fresh first literal is the RAT pivot. Opposite-pivot
         // resolvents of the definition are tautologies.
@@ -205,6 +206,79 @@ class Certificate {
         atoms.erase(std::unique(atoms.begin(),atoms.end()),atoms.end());
         split(target,atoms,0);
     }
+    // Small local proof calculus. Definitions and child equivalences have
+    // already been emitted to DRAT. Local propagation is merely a search
+    // oracle for shorter RUP derivations, not a new inference rule.
+    struct Local {
+        struct Bits {std::uint32_t p=0,n=0;};
+        std::vector<int> vars;
+        std::vector<Bits> clauses;
+        std::uint32_t bit(int v){
+            auto it=std::find(vars.begin(),vars.end(),v);
+            if(it==vars.end()){
+                if(vars.size()>=32)throw std::logic_error("local parity cone too wide");
+                vars.push_back(v);return 1U<<(vars.size()-1);
+            }
+            return 1U<<static_cast<unsigned>(it-vars.begin());
+        }
+        void add(const Clause& c){
+            Bits b;for(int l:c)(l>0?b.p:b.n)|=bit(var(l));
+            clauses.push_back(b);
+        }
+        void gate(int a,int b,int c){
+            if(!a||!b||a==b)return;
+            add({c,a,-b});add({c,-a,b});add({-c,a,b});add({-c,-a,-b});
+        }
+        void eq(int a,int b){
+            if(a==b)return;
+            if(!a){add({-b});return;}
+            if(!b){add({-a});return;}
+            add({-a,b});add({a,-b});
+        }
+        bool rup(const Clause& c,std::uint32_t& assigned){
+            std::uint32_t t=0,f=0;
+            for(int l:c)(l>0?f:t)|=bit(var(l));
+            if(t&f)return true;
+            bool changed=true;
+            while(changed){
+                changed=false;
+                for(auto b:clauses){
+                    if((b.p&t)||(b.n&f))continue;
+                    const auto free=(b.p|b.n)&~(t|f);
+                    if(!free)return true;
+                    if((free&(free-1U))!=0)continue;
+                    if(b.p&free)t|=free;else f|=free;
+                    changed=true;
+                }
+            }
+            assigned=t|f;return false;
+        }
+    };
+    void local_split(Clause& c,const Clause& atoms,Local& local){
+        work_.take();
+        std::uint32_t assigned=0;
+        if(local.rup(c,assigned)){emit(c);return;}
+        int pivot=0;
+        for(int v:atoms)if(!(assigned&local.bit(v))){pivot=v;break;}
+        if(!pivot)throw std::logic_error("local parity equality is not forced");
+        c.push_back(pivot);local_split(c,atoms,local);
+        c.back()=-pivot;local_split(c,atoms,local);
+        c.pop_back();emit(c);
+    }
+    void local_prove(Clause c,Clause atoms,Local& local){
+        atoms.erase(std::remove(atoms.begin(),atoms.end(),0),atoms.end());
+        std::sort(atoms.begin(),atoms.end());
+        atoms.erase(std::unique(atoms.begin(),atoms.end()),atoms.end());
+        local_split(c,atoms,local);
+    }
+    void local_equivalent(int a,int b,const Clause& atoms,Local& local){
+        if(a==b)return;
+        if(!a){local_prove({-b},atoms,local);return;}
+        if(!b){local_prove({-a},atoms,local);return;}
+        local_prove({-a,b},atoms,local);
+        local.add({-a,b});
+        local_prove({a,-b},atoms,local);
+    }
     void equivalent(int a,int b,const Clause& atoms){
         if(a==b)return;
         if(!a){prove({-b},atoms);return;}
@@ -224,7 +298,17 @@ class Certificate {
         const int raw=gate(x.root,y.root);
         // Child merges have proved their equivalences before this step.
         // Every assignment to the four child roots propagates both sides.
-        equivalent(raw,root(out),{root(x.left),root(x.right),root(y.left),root(y.right)});
+        if(raw!=root(out)){
+            const int xl=root(x.left),xr=root(x.right),yl=root(y.left),yr=root(y.right);
+            const int lr=gate(xl,yl),rr=gate(xr,yr);
+            Local local;
+            local.gate(xl,xr,x.root);local.gate(yl,yr,y.root);
+            local.gate(x.root,y.root,raw);
+            local.gate(xl,yl,lr);local.gate(xr,yr,rr);
+            local.eq(lr,root(l));local.eq(rr,root(r));
+            local.gate(root(l),root(r),root(out));
+            local_equivalent(raw,root(out),{xl,xr,yl,yr},local);
+        }
         return out;
     }
     struct Term{int node;bool value;};
@@ -302,7 +386,8 @@ ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
         if(certificate.build(rows,support,formula.variables)&&!interrupted()){
             result.refuted=true;return result;
         }
-    }catch(const Stop&){}
+        result.abort_reason=2;
+    }catch(const Stop& stop){result.abort_reason=stop.reason;}
     // Transactional failure: no partial proof is exposed to CDCL.
     result.proof.clear();result.extensions=0;result.proof_variables=0;
     return result;
