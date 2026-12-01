@@ -412,9 +412,8 @@ int Solver::probe_lifted(std::uint64_t budget){
         return false;
     };
     auto add_binary=[&](int a,int b){
-        if(!probe_left_||binary_present(a,b)||!probe_left_)return false;
         std::vector<int> c{a,b};log_clause(c);add_clause(c,true,2);
-        ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[2];++stats_.probe_binaries;return true;
+        ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[2];++stats_.probe_binaries;
     };
     auto add_unit=[&](int lit){
         std::vector<int> c{lit};log_clause(c);const int id=add_clause(c,true,1);
@@ -471,9 +470,12 @@ int Solver::probe_lifted(std::uint64_t budget){
         for(int lit:opposite){
             if(!probe_left_||timed_out())break;
             if(value_lit(lit)>=0)continue;
-            const bool a=add_binary(-v,lit);
-            const bool b=add_binary(v,-lit);
-            if(a||b)++stats_.lifted_equivalences;
+            const bool a=binary_present(-v,lit);
+            const bool b=binary_present(v,-lit);
+            if(!probe_left_||timed_out())break;
+            if(!a)add_binary(-v,lit);
+            if(!b)add_binary(v,-lit);
+            if(!a||!b)++stats_.lifted_equivalences;
         }
     }
     return timed_out()?-2:-1;

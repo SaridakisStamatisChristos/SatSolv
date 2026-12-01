@@ -1,0 +1,104 @@
+name: Core v10 lifted search qualification
+on:
+  pull_request:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - tools/lifted_check.py
+      - tools/mixed_campaign.py
+      - tools/proof_formats.py
+      - tools/lifted_aggregate.py
+      - .github/workflows/lifted-v10.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/lifted_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output lifted-certification.json
+          python3 -c "import json; d=json.load(open('lifted-certification.json')); assert d['status']=='PASS' and len(d['observations'])==1248"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifted-certification
+          path: lifted-certification.json
+          if-no-files-found: warn
+  qualification:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - name: Pin disjoint frozen shard
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          cases=full['instances'][int(os.environ['SHARD'])::6]
+          m=Path('lifted-manifest.json')
+          m.write_text(json.dumps({'count':len(cases),'instances':cases}))
+          common=['--experimental-target-phases','--search-warmup','1000000','--experimental-fast-core','--experimental-literal-cache','--experimental-parity-lrat']
+          delay=['--experimental-deep-minimize','--deep-minimize-start','131072']
+          lift=['--experimental-lifted-probe','--probe-start','0']
+          def arm(name,extra):
+              return {'name':name,'kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':common+extra}
+          arms=[arm('control',[]),arm('delay',delay),arm('lift',lift),arm('candidate',delay+lift),{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          Path('lifted-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
+          PY
+      - run: python3 tools/fetch_benchmarks.py --manifest lifted-manifest.json --dest benchmarks/cache
+      - run: python3 tools/mixed_campaign.py --manifest lifted-manifest.json --config lifted-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --output "lifted-result-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifted-shard-${{ matrix.shard }}
+          path: lifted-result-*.json
+          if-no-files-found: warn
+  aggregate:
+    needs: qualification
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lifted-shard-*
+          path: lifted-evidence
+          merge-multiple: true
+      - run: python3 tools/lifted_aggregate.py --manifest benchmarks/competition_manifest.json --directory lifted-evidence --commit "$GITHUB_SHA" --output lifted-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifted-aggregate
+          path: lifted-summary.json
+          if-no-files-found: warn
+      - run: python3 -c "import json; d=json.load(open('lifted-summary.json')); assert d['candidate_gate'], 'frozen-corpus candidate gain gate failed'"
