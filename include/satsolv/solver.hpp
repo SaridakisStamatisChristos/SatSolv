@@ -60,6 +60,7 @@ struct SolverConfig {
     bool literal_cache = false;
     bool parity_refutation = false;
     bool parity_compact = false;
+    bool parity_locality = false;
     std::uint64_t parity_budget = 100000000;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;

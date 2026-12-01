@@ -8,7 +8,7 @@
 
 int main(int argc,char** argv){
     try{
-        if(argc!=3){std::cerr<<"usage: satsolv_parity_lrat INPUT.cnf OUTPUT.lrat\n";return 1;}
+        if(argc!=3&&(argc!=4||std::string(argv[3])!="--locality")){std::cerr<<"usage: satsolv_parity_lrat INPUT.cnf OUTPUT.lrat [--locality]\n";return 1;}
         const std::filesystem::path input=argv[1],output=argv[2];
         if(std::filesystem::absolute(input).lexically_normal()==std::filesystem::absolute(output).lexically_normal()||
            (std::filesystem::exists(output)&&std::filesystem::equivalent(input,output)))
@@ -16,8 +16,14 @@ int main(int argc,char** argv){
         const auto start=std::chrono::steady_clock::now();
         const auto formula=satsolv::parse_dimacs(input);
         const auto stop=[&]{return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()>=50.0;};
-        const auto r=satsolv::refute_parity(formula,100000000,stop,true,true);
-        if(!r.refuted){std::cout<<"s UNKNOWN\n";return 0;}
+        const auto r=satsolv::refute_parity(formula,100000000,stop,true,true,argc==4);
+        if(!r.refuted){
+            std::cout<<"s UNKNOWN\n";
+            std::cout<<"c PARITY_FAILURE {\"equations\":"<<r.equations<<",\"dependency_rows\":"<<r.dependency_rows
+                     <<",\"abort_reason\":"<<r.abort_reason<<",\"work\":"<<r.work
+                     <<",\"attempted_records\":"<<r.attempted_records<<",\"attempted_literals\":"<<r.attempted_literals<<"}\n";
+            return 0;
+        }
         if(r.hints.size()!=r.proof.size()||r.proof.empty()||!r.proof.back().empty())
             throw std::logic_error("LRAT certificate shape");
         std::ofstream out(output,std::ios::trunc);

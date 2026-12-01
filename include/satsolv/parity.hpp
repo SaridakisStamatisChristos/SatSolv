@@ -20,5 +20,5 @@ struct ParityResult {
 // Only a fully constructed extended-resolution contradiction is accepted.
 // No SAT or UNSAT conclusion from incomplete clause recognition or a budget stop.
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted,bool compact=false,bool lrat=false);
+    const std::function<bool()>& interrupted,bool compact=false,bool lrat=false,bool locality=false);
 }

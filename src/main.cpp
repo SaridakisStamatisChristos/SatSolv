@@ -58,6 +58,7 @@ void usage(std::ostream& os) {
           "  --experimental-literal-cache fast BCP with dual-polarity values\n"
           "  --experimental-parity proof-producing GF(2) contradiction engine\n"
           "  --experimental-parity-compact parity with proof-liveness deletion scheduling\n"
+          "  --experimental-parity-locality graph-aware coarsening and direct local parity proofs\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
@@ -251,6 +252,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-parity-locality") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-compact") { config.parity_refutation = true; config.parity_compact = true; continue; }
             if (arg == "--experimental-parity") { config.parity_refutation = true; continue; }
             if (arg == "--experimental-literal-cache") { config.fast_bcp = true; config.literal_cache = true; continue; }

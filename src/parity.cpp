@@ -139,7 +139,7 @@ class Certificate {
     ParityResult& result_;
     int fresh_;
     std::uint64_t proof_literals_=0;
-    bool compact_,lrat_;
+    bool compact_,lrat_,locality_;
     int originals_;
     std::uint64_t hint_count_=0;
     static constexpr Id original_id=std::numeric_limits<Id>::max();
@@ -434,6 +434,152 @@ class Certificate {
         return out;
     }
     struct Term{int node;bool value;};
+    // Build the canonical row trie directly, without proving identities
+    // for intermediate singleton sums. Positions are separate from CNF IDs.
+    int direct_tree(const Clause& ordered,const std::vector<int>& rank,
+                    Id begin,Id end,int lo,int hi){
+        work_.take();
+        if(begin==end)return 0;
+        if(lo==hi){
+            if(end-begin!=1)throw std::logic_error("duplicate direct trie leaf");
+            return leaf(ordered[begin]);
+        }
+        const int mid=lo+(hi-lo)/2;
+        Id split=begin;
+        while(split<end&&rank[static_cast<Id>(ordered[split])]<=mid){work_.take();++split;}
+        const int l=direct_tree(ordered,rank,begin,split,lo,mid);
+        const int r=direct_tree(ordered,rank,split,end,mid+1,hi);
+        return join(l,r);
+    }
+
+    struct MergePlan {
+        struct Item {Id source=0,left=0,right=0;Clause support;bool leaf=false;};
+        std::vector<Item> items;
+        std::vector<int> rank;
+        Id root=0;
+        int active_variables=0;
+    };
+    MergePlan plan(const std::vector<Equation>& rows,const List& ids,int n){
+        MergePlan p;
+        p.rank.assign(static_cast<Id>(n)+1,0);
+        List frontier;
+        for(Id id:ids){frontier.push_back(p.items.size());p.items.push_back({id,0,0,rows[id].variables,true});}
+        // Deterministic heavy-edge matching of equation groups. Pair only
+        // live disjoint groups; the support of a parent is exact GF(2)
+        // symmetric difference. Restrict fanout to bound dense incidence.
+        std::vector<List> incidence(static_cast<Id>(n)+1);
+        while(frontier.size()>1){
+            for(auto& list:incidence)list.clear();
+            for(Id i=0;i<frontier.size();++i)
+                for(int v:p.items[frontier[i]].support){work_.take();incidence[static_cast<Id>(v)].push_back(i);}
+            std::vector<bool> used(frontier.size(),false);
+            List next;
+            Id fallback=0;
+            for(Id i=0;i<frontier.size();++i){
+                work_.take();
+                if(used[i])continue;
+                used[i]=true;
+                std::map<Id,unsigned> overlap;
+                for(int v:p.items[frontier[i]].support){
+                    const auto& incident=incidence[static_cast<Id>(v)];
+                    unsigned scanned=0;
+                    for(Id j:incident){
+                        work_.take();
+                        if(!used[j])++overlap[j];
+                        if(++scanned>=64)break;
+                    }
+                }
+                Id best=frontier.size();unsigned score=0;
+                for(const auto& [j,count]:overlap){
+                    if(best==frontier.size()||count>score||
+                       (count==score&&p.items[frontier[j]].support.size()<p.items[frontier[best]].support.size())){
+                        best=j;score=count;
+                    }
+                }
+                if(best==frontier.size()){
+                    while(fallback<frontier.size()&&used[fallback]){work_.take();++fallback;}
+                    if(fallback==frontier.size()){next.push_back(frontier[i]);continue;}
+                    best=fallback;
+                }
+                used[best]=true;
+                const Id left=frontier[i],right=frontier[best];
+                auto support=symmetric_difference(p.items[left].support,p.items[right].support,work_);
+                next.push_back(p.items.size());
+                p.items.push_back({0,left,right,std::move(support),false});
+            }
+            frontier.swap(next);
+        }
+        p.root=frontier.front();
+        if(!p.items[p.root].support.empty())throw std::logic_error("nonempty proof plan root");
+        // Traverse the coarsening tree in leaf order. Rank an original
+        // variable at its first occurrence, keeping nearby row supports
+        // close in the interval trie. Never rename a literal in the proof.
+        List stack{p.root};
+        while(!stack.empty()){
+            work_.take();const auto id=stack.back();stack.pop_back();
+            const auto& x=p.items[id];
+            if(x.leaf){
+                for(int v:x.support){work_.take();if(!p.rank[static_cast<Id>(v)])p.rank[static_cast<Id>(v)]=++p.active_variables;}
+            }else{stack.push_back(x.right);stack.push_back(x.left);}
+        }
+        return p;
+    }
+    // At a term-combination root, both input parities are already proved
+    // units. Prove the output unit directly in the local cone instead of
+    // introducing another raw XOR and proving two unnecessary equalities.
+    Term combine_local(Term a,Term b){
+        work_.take();
+        if(!a.node)return b;
+        if(!b.node)return a;
+        const bool value=a.value!=b.value;
+        Local local;
+        local.add({a.value?root(a.node):-root(a.node)});
+        local.add({b.value?root(b.node):-root(b.node)});
+        if(a.node==b.node){
+            if(value)local_prove({}, {},local);
+            if(compact_)for(const auto& premise:local.premises)mark(premise);
+            return {0,value};
+        }
+        const auto x=nodes_[static_cast<Id>(a.node)],y=nodes_[static_cast<Id>(b.node)];
+        if((!x.left&&!x.right)||(!y.left&&!y.right))throw std::logic_error("misaligned local parity trie");
+        const int l=merge(x.left,y.left),r=merge(x.right,y.right);
+        const int out=join(l,r);
+        const int xl=root(x.left),xr=root(x.right),yl=root(y.left),yr=root(y.right);
+        const int lr=gate(xl,yl),rr=gate(xr,yr);
+        local.gate(xl,xr,x.root);local.gate(yl,yr,y.root);
+        local.gate(xl,yl,lr);local.gate(xr,yr,rr);
+        local.eq(lr,root(l));local.eq(rr,root(r));
+        local.gate(root(l),root(r),root(out));
+        if(root(out))local_prove({value?root(out):-root(out)},{xl,xr,yl,yr},local);
+        else if(value)local_prove({}, {xl,xr,yl,yr},local);
+        if(compact_)for(const auto& premise:local.premises)mark(premise);
+        return {out,value};
+    }
+    bool build_local(const std::vector<Equation>& rows,const List& ids,int n){
+        auto p=plan(rows,ids,n);
+        std::vector<Term> terms(p.items.size(),{0,false});
+        // Process plan nodes in topological order (all leaves then parents).
+        for(Id i=0;i<p.items.size();++i){
+            work_.take();const auto& item=p.items[i];
+            if(item.leaf){
+                const auto& row=rows[item.source];
+                auto ordered=row.variables;
+                std::sort(ordered.begin(),ordered.end(),[&](int a,int b){return p.rank[static_cast<Id>(a)]<p.rank[static_cast<Id>(b)];});
+                const int tree=direct_tree(ordered,p.rank,0,ordered.size(),1,p.active_variables);
+                if(!root(tree))throw std::logic_error("empty source parity row");
+                local_row(row,tree);
+                terms[i]={tree,row.rhs};
+            }else{
+                auto t=combine_local(terms[item.left],terms[item.right]);
+                if(!t.node&&t.value){
+                    result_.proof_variables=fresh_;result_.extensions=static_cast<std::uint64_t>(fresh_-n);
+                    schedule();return true;
+                }
+                terms[i]=t;
+            }
+        }
+        throw std::logic_error("locality plan failed to derive contradiction");
+    }
     Term combine(Term a,Term b){
         const int out=merge(a.node,b.node);
         const int raw=gate(root(a.node),root(b.node));
@@ -468,8 +614,8 @@ class Certificate {
         return {out,value};
     }
 public:
-    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact,bool lrat)
-        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact||lrat),lrat_(lrat),originals_(static_cast<int>(formula.clauses.size())){
+    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact,bool lrat,bool locality)
+        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact||lrat),lrat_(lrat),locality_(locality),originals_(static_cast<int>(formula.clauses.size())){
         if(compact_)for(Id i=0;i<formula.clauses.size();++i){
             auto c=formula.clauses[i];work_.take(1+c.size());
             const auto old_size=c.size();
@@ -484,6 +630,7 @@ public:
         for(Id i:ids){charge^=rows[i].rhs;for(int v:rows[i].variables){work_.take();odd[static_cast<Id>(v)]=!odd[static_cast<Id>(v)];}}
         if(!charge||std::any_of(odd.begin(),odd.end(),[](bool x){return x;}))
             throw std::logic_error("invalid parity dependency");
+        if(locality_)return build_local(rows,ids,n);
         std::vector<Term> terms;
         terms.reserve(ids.size());
         for(Id i:ids){
@@ -523,7 +670,7 @@ public:
 }
 
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted,bool compact,bool lrat){
+    const std::function<bool()>& interrupted,bool compact,bool lrat,bool locality){
     ParityResult result;
     if(formula.variables<1||formula.variables>200000||formula.clauses.size()>1000000||budget==0||interrupted())return result;
     Work work{result.work,budget,interrupted};
@@ -535,7 +682,7 @@ ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
         if(support.empty())support=gaussian_dependency(rows,formula.variables,work);
         if(support.empty())return result;
         result.dependency_rows=support.size();
-        Certificate certificate(formula,work,result,compact,lrat);
+        Certificate certificate(formula,work,result,compact,lrat,locality);
         if(certificate.build(rows,support,formula.variables)&&!interrupted()){
             result.refuted=true;return result;
         }

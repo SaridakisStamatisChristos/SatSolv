@@ -1011,7 +1011,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             throw std::invalid_argument("formula literal outside variable range");
     }
     ParityResult parity;
-    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact);
+    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,false,config_.parity_locality);
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
