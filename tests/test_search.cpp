@@ -1,4 +1,7 @@
 #include "satsolv/solver.hpp"
+#include "satsolv/symmetry.hpp"
+#include <algorithm>
+#include <random>
 
 #include <cassert>
 #include <iostream>
@@ -155,7 +158,119 @@ struct SolverSearchTestAccess {
 };
 }
 
+namespace {
+using C=std::vector<int>;
+using F=satsolv::Formula;
+int sv(int l){return l<0?-l:l;}
+bool rup(const std::vector<C>& database,const C& clause,int n) {
+    std::vector<int> a(static_cast<std::size_t>(n)+1,-1);
+    auto assign=[&](int l) {
+        auto& v=a[static_cast<std::size_t>(sv(l))];
+        if(v>=0)return v==(l>0?1:0);
+        v=l>0?1:0;return true;
+    };
+    for(int l:clause)if(!assign(-l))return true;
+    bool changed=true;
+    while(changed){
+        changed=false;
+        for(const auto& c:database){
+            bool sat=false;int count=0,last=0;
+            for(int l:c){const auto v=a[static_cast<std::size_t>(sv(l))];
+                if(v<0){++count;last=l;}else if(v==(l>0?1:0)){sat=true;break;}}
+            if(sat)continue;
+            if(count==0)return true;
+            if(count==1){if(!assign(last))return true;changed=true;}
+        }
+    }
+    return false;
+}
+bool rat(const std::vector<C>& db,const C& c,int n){
+    if(rup(db,c,n))return true;
+    if(c.empty())return false;
+    const int pivot=c.front();
+    for(const auto& d:db){
+        if(std::find(d.begin(),d.end(),-pivot)==d.end())continue;
+        C resolvent;
+        for(int l:c)if(l!=pivot)resolvent.push_back(l);
+        for(int l:d)if(l!=-pivot)resolvent.push_back(l);
+        std::sort(resolvent.begin(),resolvent.end());
+        resolvent.erase(std::unique(resolvent.begin(),resolvent.end()),resolvent.end());
+        if(!rup(db,resolvent,n))return false;
+    }
+    return true;
+}
+bool sat_model(const F& f,const C& m){
+    for(const auto& c:f.clauses){bool ok=false;
+        for(int l:c)if(m[static_cast<std::size_t>(sv(l)-1)]==l)ok=true;
+        if(!ok)return false;}
+    return true;
+}
+bool exhaustive(const F& f,const F* original=nullptr,const C* mapping=nullptr){
+    C vars;
+    for(const auto& c:f.clauses)for(int l:c)vars.push_back(sv(l));
+    std::sort(vars.begin(),vars.end());vars.erase(std::unique(vars.begin(),vars.end()),vars.end());
+    assert(vars.size()<=12);
+    bool found=false;
+    for(unsigned mask=0;mask<(1U<<vars.size());++mask){
+        C m;for(int v=1;v<=f.variables;++v)m.push_back(-v);
+        for(std::size_t i=0;i<vars.size();++i)if(mask&(1U<<i))m[static_cast<std::size_t>(vars[i]-1)]=vars[i];
+        if(!sat_model(f,m))continue;
+        found=true;
+        if(original){satsolv::restore_symmetry_model(m,*mapping);assert(sat_model(*original,m));}
+    }
+    return found;
+}
+void check_transform(const F& f,std::uint64_t budget,std::uint64_t rounds,bool expect){
+    std::vector<C> proof;
+    const auto r=satsolv::break_symmetries(f,budget,rounds,[&](const auto& c){proof.push_back(c);},[]{return false;});
+    assert(r.work<=budget);
+    if(expect)assert(r.symmetries>0&&r.moved_variables>=4);
+    if(!r.symmetries){assert(proof.empty());return;}
+    assert(r.proof_clauses==proof.size());
+    auto db=f.clauses;
+    for(auto c:proof){assert(rat(db,c,r.formula.variables));db.push_back(std::move(c));}
+    assert(exhaustive(f)==exhaustive(r.formula,&f,&r.representatives));
+}
+void symmetry_invariants(){
+    // Two copies of a rigid signed path. Pinning the first variable forces
+    // a simultaneous swap of all four pairs, not independent twins.
+    const F f{8,{{1},{-1,2},{-2,3},{-3,4},{-4,2},{5},{-5,6},{-6,7},{-7,8},{-8,6}}};
+    check_transform(f,4000000,1,true);
+    check_transform(f,4000000,2,true);
+    for(std::uint64_t b:{0ULL,1ULL,100ULL,1000ULL,10000ULL,100000ULL})check_transform(f,b,2,false);
+    std::mt19937 rng(24910);
+    for(int i=0;i<40;++i){
+        F x{8,{}};
+        for(int j=0;j<10;++j){
+            C c;for(int v=1;v<=4;++v)if(rng()%2)c.push_back(rng()%2?v:-v);
+            if(c.empty())c.push_back(1);
+            x.clauses.push_back(c);
+            for(int& l:c)l=l>0?l+4:l-4;
+            x.clauses.push_back(c);
+        }
+        check_transform(x,4000000,2,false);
+    }
+    // A nontrivial unsatisfiable, non-unit symmetric formula. The
+    // original four XOR-blocking clauses have no root contradiction.
+    const F u{4,{{1,2},{1,-2},{-1,2},{-1,-2},{3,4},{3,-4},{-3,4},{-3,-4}}};
+    check_transform(u,4000000,2,false);
+    for(int stop=1;stop<200;++stop){
+        int calls=0;std::vector<C> proof;
+        const auto r=satsolv::break_symmetries(f,4000000,2,[&](const auto& c){proof.push_back(c);},[&]{return ++calls>=stop;});
+        if(!r.symmetries)assert(proof.empty());
+        else {auto db=f.clauses;for(const auto& c:proof){assert(rat(db,c,r.formula.variables));db.push_back(c);}
+            assert(exhaustive(r.formula,&f,&r.representatives));}
+    }
+    satsolv::SolverConfig config;config.symmetry=true;config.symmetry_rounds=2;config.literal_cache=true;config.fast_core=true;
+    satsolv::Solver solver(config);
+    const auto a=solver.solve(f);assert(a.result==satsolv::SolveResult::Sat&&sat_model(f,a.model));
+    assert(a.stats.symmetry_breaks>0);
+    const auto b=solver.solve(u);assert(b.result==satsolv::SolveResult::Unsat);
+    const auto c=solver.solve(f);assert(c.model==a.model&&c.stats.symmetry_work==a.stats.symmetry_work);
+}
+}
 int main() {
+    symmetry_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();

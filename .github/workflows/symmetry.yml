@@ -1,0 +1,90 @@
+name: Native symmetry certification and causal screen
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - tools/symmetry_check.py
+      - .github/workflows/symmetry.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/symmetry_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output symmetry-certification.json
+          python3 -c "import json; d=json.load(open('symmetry-certification.json')); assert d['status']=='PASS' and d['certified_observations']==400"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: symmetry-certification
+          path: symmetry-certification.json
+          if-no-files-found: warn
+  screen:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [rphp_p30_r30.cnf, clqcolor-08-06-07.shuffled-as.sat05-1257.cnf, mchess16-mixed-35percent-blocked.cnf, posixpath__joinrealpath_13.cnf, or_randxor_k3_n520_m520.cnf, TableSymModel_output_7_3_9.bul_.dimacs.cnf]
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+      - name: Pin case and comparison arms
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          case=next(x for x in full['instances'] if x['name']==os.environ['CASE'])
+          m=Path('symmetry-manifest.json')
+          m.write_text(json.dumps({'count':1,'instances':[case]}))
+          common=['--experimental-target-phases','--search-warmup','1000000','--experimental-fast-core','--experimental-literal-cache']
+          def arm(name,extra):
+              return {'name':name,'kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':common+extra}
+          Path('symmetry-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':1,'arms':[arm('control',[]),arm('candidate',['--experimental-symmetry'])]}))
+          PY
+      - run: python3 tools/fetch_benchmarks.py --manifest symmetry-manifest.json --dest benchmarks/cache
+      - name: Certified structural diagnostic
+        run: python3 tools/paired_campaign.py --manifest symmetry-manifest.json --config symmetry-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --minimum-solves 0 --output symmetry-result.json
+      - name: Measure symmetry mechanism activity even on UNKNOWN
+        run: |
+          python3 - <<'PY'
+          import json,subprocess,os
+          from pathlib import Path
+          case=json.load(open('symmetry-manifest.json'))['instances'][0]
+          cmd=['build/satsolv',str(Path('benchmarks/cache')/case['path']),'--experimental-symmetry','--experimental-fast-core','--experimental-literal-cache','--experimental-target-phases','--search-warmup','1000000','--time-limit','3','--stats-json','symmetry-activity.json']
+          result=subprocess.run(cmd,capture_output=True,text=True,timeout=15)
+          assert result.returncode in (0,10,20),result.stderr
+          s=json.load(open('symmetry-activity.json'))
+          print('SYMMETRY_ACTIVITY '+json.dumps({k:v for k,v in s.items() if k.startswith('symmetry_')}),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: symmetry-${{ matrix.case }}
+          path: symmetry-*.json
+          if-no-files-found: warn
