@@ -7,7 +7,7 @@ from parity_check import graph,xor_row
 
 def run(a,cnf,proof,expected=True):
     proof.unlink(missing_ok=True)
-    rec=benchmark.run_cmd([str(a.exporter.resolve()),str(cnf),str(proof)],60,4*1024**3)
+    rec=benchmark.run_cmd([str(a.exporter.resolve()),str(cnf),str(proof),*(['--locality'] if a.locality else [])],60,4*1024**3)
     result='TIMEOUT' if rec['timed_out'] else benchmark.classify(rec['stdout'])
     if not expected:
         assert result=='UNKNOWN' and rec['exit_code']==0 and not proof.exists(),rec
@@ -27,6 +27,7 @@ def main():
     p.add_argument('--exporter',type=Path,required=True);p.add_argument('--checker',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True);p.add_argument('--scale',type=int,default=0)
     p.add_argument('--cnf',type=Path);p.add_argument('--sha256')
+    p.add_argument('--locality',action='store_true')
     a=p.parse_args();reports=[]
     with tempfile.TemporaryDirectory() as td:
         root=Path(td);cnf=root/'original.cnf';proof=root/'proof.lrat'
