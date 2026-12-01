@@ -1011,14 +1011,14 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             throw std::invalid_argument("formula literal outside variable range");
     }
     ParityResult parity;
-    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,false,config_.parity_locality);
+    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,false,config_.parity_locality,config_.parity_sliced);
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
         if(config_.profile_core)profile_last_=start_time_;
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
-        stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();
+        stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();stats_.parity_pruned_records=parity.pruned_records;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path){
             proof_.open(*proof_path,std::ios::out|std::ios::trunc|std::ios::binary);

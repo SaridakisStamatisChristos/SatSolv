@@ -61,6 +61,7 @@ struct SolverConfig {
     bool parity_refutation = false;
     bool parity_compact = false;
     bool parity_locality = false;
+    bool parity_sliced = false;
     std::uint64_t parity_budget = 100000000;
     std::uint64_t bva_budget = 2000000;
     std::uint64_t bva_max_variables = 16;
@@ -134,7 +135,7 @@ struct SolverStats {
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
     std::uint64_t parity_work=0, parity_equations=0, parity_dependency_rows=0, parity_extensions=0, parity_refuted=0, parity_proof_clauses=0;
-    std::uint64_t parity_attempted_records=0, parity_attempted_literals=0, parity_abort_reason=0, parity_deletions=0;
+    std::uint64_t parity_attempted_records=0, parity_attempted_literals=0, parity_abort_reason=0, parity_deletions=0, parity_pruned_records=0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;
     std::array<std::uint64_t, 16> birth_lbd_histogram{};
