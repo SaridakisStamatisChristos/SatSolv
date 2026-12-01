@@ -204,6 +204,49 @@ int main() {
         assert(satisfies(wide, values) == witness);
     }
 
+    // A genuine two-by-two rectangle with multi-literal disjunctions.
+    // The old single-literal-center algorithm cannot reduce this gadget.
+    const satsolv::Formula grouped{8, {{1,2,5,6},{1,2,7,8},{3,4,5,6},{3,4,7,8}}};
+    std::vector<std::vector<int>> group_proof;
+    const auto groups = satsolv::factor_general_bva(grouped, 100000, 1,
+        [&](const auto& c) { group_proof.push_back(c); }, [] { return false; });
+    assert(groups.applied && groups.variables_added == 1 && groups.literals_saved == 4);
+    assert(groups.formula.clauses.size() == 4 && group_proof.size() == 4);
+    assert(group_proof[0][0] == 9 && group_proof[1][0] == 9);
+    assert(group_proof[2][0] == -9 && group_proof[3][0] == -9);
+    for (int mask = 0; mask < (1 << 8); ++mask) {
+        auto values = valuation(8, mask);
+        bool witness = false;
+        for (int x : {-9,9}) {
+            auto extended = values; extended.push_back(x);
+            witness = witness || satisfies(groups.formula, extended);
+        }
+        assert(satisfies(grouped, values) == witness);
+    }
+    for (std::uint64_t budget : {0ULL, 1ULL, 10ULL, 50ULL, 100ULL, 1000ULL}) {
+        const auto limited = satsolv::factor_general_bva(grouped,budget,4,
+            [](const auto&) {}, [] { return false; });
+        assert(limited.work <= budget);
+        if (limited.applied) {
+            for (int mask = 0; mask < (1 << 8); ++mask) {
+                const auto values = valuation(8,mask);
+                bool witness = false;
+                for (int ext = 0; ext < (1 << (limited.formula.variables-8)); ++ext) {
+                    auto model = values;
+                    for (int v = 9; v <= limited.formula.variables; ++v)
+                        model.push_back((ext & (1 << (v-9))) ? v : -v);
+                    witness = witness || satisfies(limited.formula,model);
+                }
+                assert(witness == satisfies(grouped,values));
+            }
+        }
+    }
+    satsolv::SolverConfig group_config;
+    group_config.experimental_bva = group_config.bva_general_groups = true;
+    const auto group_solve = satsolv::Solver(group_config).solve(grouped);
+    assert(group_solve.result == satsolv::SolveResult::Sat && group_solve.model.size() == 8);
+    assert(satisfies(grouped,group_solve.model));
+
     std::cout << "PASS: generalized BVA existential equivalence, RAT order, "
                  "budgets, interruption, model projection and UNSAT\n";
 }
