@@ -1,5 +1,6 @@
 #include "satsolv/solver.hpp"
 #include "satsolv/bva.hpp"
+#include "satsolv/symmetry.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1020,9 +1021,21 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             [this]() { return timed_out(); }, config_.bva_multicenter);
     }
     const Formula& bva_input = factored.applied ? factored.formula : formula;
+    SymmetryResult symmetry;
+    std::vector<std::vector<int>> symmetry_proof;
+    if (config_.symmetry) symmetry = break_symmetries(bva_input,config_.symmetry_budget,config_.symmetry_rounds,
+        [&](const auto& c){symmetry_proof.push_back(c);},[this](){return timed_out();});
+    const Formula& symmetry_input = symmetry.symmetries ? symmetry.formula : bva_input;
     if (proof_.is_open()) proof_.close();
     proof_.clear(); proof_enabled_ = false;
-    reset(bva_input.variables);
+    reset(symmetry_input.variables);
+    stats_.symmetry_work=symmetry.work; stats_.symmetry_attempts=symmetry.attempts;
+    stats_.symmetry_breaks=symmetry.symmetries; stats_.symmetry_moved=symmetry.moved_variables;
+    stats_.symmetry_proof_clauses=symmetry.proof_clauses;
+    if (symmetry.symmetries) {
+        std::fill(decision_enabled_.begin(),decision_enabled_.end(),0);
+        for (const auto& c:symmetry_input.clauses) for(int l:c) decision_enabled_[static_cast<std::size_t>(var(l))]=1;
+    }
     if (config_.profile_core) profile_last_ = start_time_;
     stats_.bva_work = factored.work;
     stats_.bva_variables_added = factored.variables_added;
@@ -1037,12 +1050,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         proof_enabled_ = false;
     }
     for (const auto& addition : bva_additions) log_clause(addition);
+    for (const auto& addition : symmetry_proof) log_clause(addition);
     CongruenceResult congruent;
     SimplifyResult simplified;
     SimplifyResult eliminated;
     StrengthenResult strengthened;
     std::vector<double> initial_activity;
-    const Formula* input = &bva_input;
+    const Formula* input = &symmetry_input;
     if (config_.congruence) {
         congruent = simplify_congruence(*input, config_.congruence_budget,
             [this](const std::vector<int>& clause) { log_clause(clause); },
@@ -1252,11 +1266,20 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (output.result == SolveResult::Sat && simplified.applied) extend_model(output.model, simplified.eliminations);
     if (output.result == SolveResult::Sat && eliminated.applied) extend_model(output.model, eliminated.eliminations);
     if (output.result == SolveResult::Sat && congruent.applied) restore_equivalent_model(output.model, congruent.representatives);
+    if (output.result == SolveResult::Sat && symmetry.symmetries) restore_symmetry_model(output.model,symmetry.representatives);
     if (output.result == SolveResult::Sat && factored.applied) {
         // Extension variables are existential witnesses, not DIMACS inputs.
         // The full internal assignment satisfies the factored formula; its
         // original-variable projection must satisfy the caller's formula.
         output.model.resize(static_cast<std::size_t>(formula.variables));
+    }
+    if (output.result == SolveResult::Sat && symmetry.symmetries) {
+        if (output.model.size()!=static_cast<std::size_t>(formula.variables)) throw std::logic_error("symmetry model size");
+        for (const auto& c:formula.clauses) {
+            bool satisfied=false;
+            for (int l:c) if (output.model[static_cast<std::size_t>(var(l)-1)]==l) {satisfied=true;break;}
+            if (!satisfied) throw std::logic_error("symmetry original CNF model mismatch");
+        }
     }
     if (proof_enabled_) {
         flush_proof(); proof_.flush();
