@@ -1,5 +1,6 @@
 #include "satsolv/solver.hpp"
 #include "satsolv/bva.hpp"
+#include "satsolv/parity.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1009,6 +1010,30 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         if (magnitude == 0 || magnitude > formula.variables)
             throw std::invalid_argument("formula literal outside variable range");
     }
+    ParityResult parity;
+    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();});
+    if(parity.refuted){
+        if(proof_.is_open())proof_.close();
+        proof_.clear();proof_enabled_=false;reset(formula.variables);
+        if(config_.profile_core)profile_last_=start_time_;
+        stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
+        stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
+        stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();
+        stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
+        if(proof_path){
+            proof_.open(*proof_path,std::ios::out|std::ios::trunc|std::ios::binary);
+            if(!proof_)throw std::runtime_error("cannot open parity proof output");
+            proof_enabled_=true;
+            for(const auto& c:parity.proof)log_clause(c);
+            flush_proof();proof_.flush();
+            if(!proof_)throw std::runtime_error("parity proof flush failed");
+            proof_.close();if(proof_.fail())throw std::runtime_error("parity proof close failed");
+            proof_enabled_=false;
+        }
+        profile_switch(ProfilePhase::Other);
+        stats_.solve_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start_time_).count();
+        return SolveOutput{SolveResult::Unsat,{},stats_};
+    }
     // Factor before the main CDCL engine is reset, so all extension variables
     // are represented in watches, heaps, and assignment vectors from startup.
     // Buffer RAT additions until the proof stream has been initialized.
@@ -1024,6 +1049,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     proof_.clear(); proof_enabled_ = false;
     reset(bva_input.variables);
     if (config_.profile_core) profile_last_ = start_time_;
+    stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
+    stats_.parity_dependency_rows=parity.dependency_rows;
+    stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
+    stats_.parity_abort_reason=parity.abort_reason;
     stats_.bva_work = factored.work;
     stats_.bva_variables_added = factored.variables_added;
     stats_.bva_clauses_removed = factored.clauses_removed;

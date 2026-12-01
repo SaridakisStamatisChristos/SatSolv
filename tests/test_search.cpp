@@ -1,4 +1,8 @@
 #include "satsolv/solver.hpp"
+#include "satsolv/parity.hpp"
+#include <algorithm>
+#include <bit>
+#include <random>
 
 #include <cassert>
 #include <iostream>
@@ -155,7 +159,111 @@ struct SolverSearchTestAccess {
 };
 }
 
+namespace {
+using C=std::vector<int>;
+using F=satsolv::Formula;
+int sv(int l){return l<0?-l:l;}
+bool rup(const std::vector<C>& database,const C& clause,int n) {
+    std::vector<int> a(static_cast<std::size_t>(n)+1,-1);
+    auto assign=[&](int l) {
+        auto& v=a[static_cast<std::size_t>(sv(l))];
+        if(v>=0)return v==(l>0?1:0);
+        v=l>0?1:0;return true;
+    };
+    for(int l:clause)if(!assign(-l))return true;
+    bool changed=true;
+    while(changed){
+        changed=false;
+        for(const auto& c:database){
+            bool sat=false;int count=0,last=0;
+            for(int l:c){const auto v=a[static_cast<std::size_t>(sv(l))];
+                if(v<0){++count;last=l;}else if(v==(l>0?1:0)){sat=true;break;}}
+            if(sat)continue;
+            if(count==0)return true;
+            if(count==1){if(!assign(last))return true;changed=true;}
+        }
+    }
+    return false;
+}
+bool rat(const std::vector<C>& db,const C& c,int n){
+    if(rup(db,c,n))return true;
+    if(c.empty())return false;
+    const int pivot=c.front();
+    for(const auto& d:db){
+        if(std::find(d.begin(),d.end(),-pivot)==d.end())continue;
+        C resolvent;
+        for(int l:c)if(l!=pivot)resolvent.push_back(l);
+        for(int l:d)if(l!=-pivot)resolvent.push_back(l);
+        std::sort(resolvent.begin(),resolvent.end());
+        resolvent.erase(std::unique(resolvent.begin(),resolvent.end()),resolvent.end());
+        if(!rup(db,resolvent,n))return false;
+    }
+    return true;
+}
+void xor_row(F& f,const C& vars,bool rhs) {
+    for(unsigned m=0;m<(1U<<vars.size());++m){
+        if(((std::popcount(m)&1)!=0)==rhs)continue;
+        C c;for(std::size_t j=0;j<vars.size();++j)c.push_back((m&(1U<<j))?-vars[j]:vars[j]);
+        f.clauses.push_back(c);
+    }
+}
+F graph(int n,bool odd){
+    F f{n+n/2,{}};
+    for(int i=0;i<n;++i)xor_row(f,{i+1,(i+n-1)%n+1,n+1+i%(n/2)},odd&&i==0);
+    return f;
+}
+void check_parity(const F& f,bool expected){
+    const auto x=satsolv::refute_parity(f,100000000,[]{return false;});
+    assert(x.refuted==expected&&x.work<=100000000);
+    if(!expected){assert(x.proof.empty());return;}
+    assert(!x.proof.empty()&&x.proof.back().empty());
+    auto db=f.clauses;
+    for(const auto& c:x.proof){assert(rat(db,c,x.proof_variables));db.push_back(c);}
+}
+void parity_invariants(){
+    check_parity(graph(6,true),true);
+    check_parity(graph(6,false),false);
+    F f{6,{}};
+    xor_row(f,{1,2,3},false);xor_row(f,{2,3,4},false);
+    xor_row(f,{1,4},true);xor_row(f,{4,5,6},false);
+    // Component has odd-degree variables, so sparse elimination is required.
+    check_parity(f,true);
+    auto incomplete=graph(6,true);incomplete.clauses.pop_back();
+    check_parity(incomplete,false);
+    F duplicate{3,{{1,2,3},{1,2,3},{1,2,3},{1,2,3}}};
+    check_parity(duplicate,false);
+    F wide{6,{}};xor_row(wide,{1,2,3,4,5,6},true);xor_row(wide,{1,2,3,4,5,6},false);
+    check_parity(wide,true);
+    F single{1,{{1},{-1}}};check_parity(single,true);
+    const auto g=graph(8,true);
+    for(std::uint64_t budget:{0ULL,1ULL,100ULL,1000ULL,10000ULL}){
+        const auto x=satsolv::refute_parity(g,budget,[]{return false;});
+        assert(x.work<=budget);
+        if(!x.refuted)assert(x.proof.empty());
+        else {auto db=g.clauses;for(const auto& c:x.proof){assert(rat(db,c,x.proof_variables));db.push_back(c);}}
+    }
+    for(int stop=1;stop<25;++stop){
+        int calls=0;
+        const auto x=satsolv::refute_parity(g,100000000,[&]{return ++calls>=stop;});
+        if(!x.refuted)assert(x.proof.empty());
+        else assert(x.proof.back().empty());
+    }
+    std::mt19937 rng(2911);
+    for(int k=0;k<8;++k){
+        auto x=graph(6,true);
+        for(auto& c:x.clauses)std::shuffle(c.begin(),c.end(),rng);
+        std::shuffle(x.clauses.begin(),x.clauses.end(),rng);
+        check_parity(x,true);
+    }
+    satsolv::SolverConfig config;config.parity_refutation=true;config.fast_core=true;config.literal_cache=true;
+    satsolv::Solver solver(config);
+    const auto a=solver.solve(g);assert(a.result==satsolv::SolveResult::Unsat&&a.stats.parity_refuted==1&&a.stats.conflicts==0);
+    const auto b=solver.solve(graph(6,false));assert(b.result==satsolv::SolveResult::Sat&&b.stats.parity_refuted==0);
+    const auto c=solver.solve(g);assert(c.stats.parity_proof_clauses==a.stats.parity_proof_clauses&&c.stats.parity_work==a.stats.parity_work);
+}
+}
 int main() {
+    parity_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();

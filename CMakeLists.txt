@@ -11,6 +11,7 @@ add_library(satsolv_core
     src/eliminate.cpp
     src/congruence.cpp
     src/bva.cpp
+    src/parity.cpp
     src/strengthen.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
