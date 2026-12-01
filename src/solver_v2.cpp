@@ -1,5 +1,6 @@
 #include "satsolv/solver.hpp"
 #include "satsolv/bva.hpp"
+#include "satsolv/functional.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1043,6 +1044,14 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     StrengthenResult strengthened;
     std::vector<double> initial_activity;
     const Formula* input = &bva_input;
+    FunctionalResult functional;
+    if(config_.functional_cuts){
+        functional=satsolv::functional_cuts(*input,config_.functional_budget,[this](const auto& c){log_clause(c);},[this]{return timed_out();});
+        stats_.functional_work=functional.work;stats_.functional_definitions=functional.definitions;
+        stats_.functional_compositions=functional.compositions;stats_.functional_equivalences=functional.equivalences;
+        stats_.functional_units=functional.units;stats_.functional_proof_clauses=functional.proof_clauses;
+        if(functional.applied)input=&functional.formula;
+    }
     if (config_.congruence) {
         congruent = simplify_congruence(*input, config_.congruence_budget,
             [this](const std::vector<int>& clause) { log_clause(clause); },
