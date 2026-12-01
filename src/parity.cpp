@@ -131,6 +131,82 @@ List gaussian_dependency(const std::vector<Equation>& rows,int n,Work& work) {
     return {};
 }
 
+// A row incident to a variable of degree one cannot have coefficient
+// one in any zero-sum row dependency. Repeated removal therefore
+// preserves every contradiction dependency, including its provenance.
+// The remaining connected components are independent GF(2) systems.
+List peeled_dependency(const std::vector<Equation>& rows,int n,Work& work,ParityResult& result){
+    const Id nv=static_cast<Id>(n)+1;
+    std::vector<List> incidence(nv);
+    std::vector<Id> degree(nv,0);
+    std::vector<std::uint8_t> live(rows.size(),1),seen_var(nv,0),seen_row(rows.size(),0);
+    for(Id i=0;i<rows.size();++i)for(int v:rows[i].variables){
+        work.take();const auto k=static_cast<Id>(v);incidence[k].push_back(i);++degree[k];
+    }
+    List leaves;
+    for(Id v=1;v<nv;++v){work.take();if(degree[v]==1)leaves.push_back(v);}
+    for(Id head=0;head<leaves.size();++head){
+        work.take();const auto v=leaves[head];if(degree[v]!=1)continue;
+        Id row=rows.size();
+        for(Id i:incidence[v]){work.take();if(live[i]){row=i;break;}}
+        if(row==rows.size())throw std::logic_error("parity peel degree invariant");
+        live[row]=0;++result.peeled_rows;
+        for(int x:rows[row].variables){
+            work.take();auto& d=degree[static_cast<Id>(x)];
+            if(!d)throw std::logic_error("parity peel underflow");
+            if(--d==1)leaves.push_back(static_cast<Id>(x));
+        }
+    }
+    for(Id seed=0;seed<rows.size();++seed){
+        work.take();if(!live[seed]||seen_row[seed])continue;
+        ++result.residual_components;
+        List ids{seed};seen_row[seed]=1;bool even=true,charge=false;
+        for(Id j=0;j<ids.size();++j){
+            work.take();const auto& row=rows[ids[j]];charge^=row.rhs;
+            for(int x:row.variables){
+                const auto v=static_cast<Id>(x);work.take();
+                if(seen_var[v])continue;
+                seen_var[v]=1;even&=(degree[v]%2==0);
+                for(Id i:incidence[v]){
+                    work.take();if(live[i]&&!seen_row[i]){seen_row[i]=1;ids.push_back(i);}
+                }
+            }
+        }
+        if(even&&charge)return ids;
+        // Exact sparse elimination per component. No global row-count
+        // cutoff. Charge all XOR work, and cap stored basis cells at 4M
+        // including provenance. Skip a component on storage exhaustion
+        // rather than declaring it satisfiable.
+        struct Reduced{Clause variables;List support;bool rhs;};
+        std::map<int,Id> pivots;
+        std::vector<Reduced> basis;
+        constexpr std::uint64_t cell_cap=4000000;
+        std::uint64_t cells=0;
+        bool exhausted=false;
+        for(Id i:ids){
+            work.take();Reduced row{rows[i].variables,{i},rows[i].rhs};
+            while(!row.variables.empty()){
+                work.take();
+                const int v=row.variables.front();const auto it=pivots.find(v);
+                if(it==pivots.end()){
+                    const auto size=row.variables.size()+row.support.size();
+                    if(size>cell_cap-cells){exhausted=true;break;}
+                    cells+=size;result.elimination_cells=std::max(result.elimination_cells,cells);
+                    pivots.emplace(v,basis.size());basis.push_back(std::move(row));break;
+                }
+                const auto& b=basis[it->second];
+                row.variables=symmetric_difference(row.variables,b.variables,work);
+                row.support=symmetric_difference(row.support,b.support,work);
+                row.rhs^=b.rhs;
+                if(row.variables.empty()&&row.rhs)return row.support;
+                if(row.variables.size()+row.support.size()>cell_cap){exhausted=true;break;}
+            }
+            if(exhausted)break;
+        }
+    }
+    return {};
+}
+
 class Certificate {
     struct Node {int left=0,right=0,root=0;};
     std::vector<Node> nodes_{{}};
@@ -726,7 +802,7 @@ public:
 }
 
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted,bool compact,bool lrat,bool locality,bool sliced){
+    const std::function<bool()>& interrupted,bool compact,bool lrat,bool locality,bool sliced,bool peel){
     ParityResult result;
     if(formula.variables<1||formula.variables>200000||formula.clauses.size()>1000000||budget==0||interrupted())return result;
     Work work{result.work,budget,interrupted};
@@ -736,6 +812,7 @@ ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
         if(rows.empty())return result;
         auto support=component_dependency(rows,formula.variables,work);
         if(support.empty())support=gaussian_dependency(rows,formula.variables,work);
+        if(support.empty()&&peel&&rows.size()>4096)support=peeled_dependency(rows,formula.variables,work,result);
         if(support.empty())return result;
         result.dependency_rows=support.size();
         Certificate certificate(formula,work,result,compact,lrat,locality,sliced);

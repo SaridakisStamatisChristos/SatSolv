@@ -1051,7 +1051,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             throw std::invalid_argument("formula literal outside variable range");
     }
     ParityResult parity;
-    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,config_.parity_lrat_output,config_.parity_locality,config_.parity_sliced);
+    if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,config_.parity_lrat_output,config_.parity_locality,config_.parity_sliced,config_.parity_peel);
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
@@ -1059,6 +1059,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
         stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();stats_.parity_pruned_records=parity.pruned_records;
+        stats_.parity_peeled_rows=parity.peeled_rows;stats_.parity_residual_components=parity.residual_components;stats_.parity_elimination_cells=parity.elimination_cells;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path&&config_.parity_lrat_output){
             stats_.proof_bytes=write_parity_lrat(parity,formula.clauses.size(),*proof_path);
@@ -1101,7 +1102,8 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (config_.profile_core) profile_last_ = start_time_;
     stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
     stats_.parity_dependency_rows=parity.dependency_rows;
-    stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
+    stats_.parity_peeled_rows=parity.peeled_rows;stats_.parity_residual_components=parity.residual_components;stats_.parity_elimination_cells=parity.elimination_cells;
+        stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
     stats_.parity_abort_reason=parity.abort_reason;
     stats_.bva_work = factored.work;
     stats_.bva_variables_added = factored.variables_added;

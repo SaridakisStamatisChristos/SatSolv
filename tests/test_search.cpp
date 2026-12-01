@@ -263,7 +263,38 @@ void compact_parity_invariants(){
         }
     }
 }
+void peeled_parity_invariants(){
+    // A contradictory three-row subsystem is hidden by a long
+    // connected acyclic tail, pushing extraction beyond 4096 rows.
+    F f{5006,{}};
+    xor_row(f,{1,2,3},false);xor_row(f,{2,3,4},false);
+    xor_row(f,{1,4},true);
+    for(int v=5;v<=f.variables;++v)xor_row(f,{v-1,v},false);
+    const auto stop=[]{return false;};
+    const auto old=satsolv::refute_parity(f,100000000,stop,true,true,true);
+    assert(!old.refuted&&old.equations>4096);
+    const auto r=satsolv::refute_parity(f,100000000,stop,true,true,true,false,true);
+    assert(r.refuted&&r.dependency_rows==3&&r.peeled_rows==5002&&r.residual_components==1);
+    assert(!r.proof.empty()&&r.proof.back().empty());
+    // Replay the small proof against every original clause.
+    auto db=f.clauses;for(const auto& c:r.proof){assert(rat(db,c,r.proof_variables));db.push_back(c);}
+    for(std::uint64_t budget:{0ULL,1ULL,5000ULL,50000ULL}){
+        const auto x=satsolv::refute_parity(f,budget,stop,true,true,true,false,true);
+        assert(x.work<=budget);if(!x.refuted)assert(x.proof.empty()&&x.hints.empty()&&x.deletions.empty());
+    }
+    F sat{5006,{}};
+    xor_row(sat,{1,2,3},false);xor_row(sat,{2,3,4},false);xor_row(sat,{1,4},false);
+    for(int v=5;v<=sat.variables;++v)xor_row(sat,{v-1,v},false);
+    const auto no=satsolv::refute_parity(sat,100000000,stop,true,true,true,false,true);
+    assert(!no.refuted&&no.proof.empty()&&no.peeled_rows==5002);
+    // Odd residual degree without leaves: an extra parity row breaks
+    // full-component cancellation but not the hidden dependency.
+    xor_row(f,{1,2},false);
+    const auto core=satsolv::refute_parity(f,100000000,stop,true,true,true,false,true);
+    assert(core.refuted&&core.elimination_cells>0);
+}
 void parity_invariants(){
+    peeled_parity_invariants();
     compact_parity_invariants();
     check_parity(graph(6,true),true);
     check_parity(graph(6,false),false);
