@@ -1,5 +1,6 @@
 #include "satsolv/solver.hpp"
 #include "satsolv/bva.hpp"
+#include "satsolv/local_search.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1138,6 +1139,21 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
 
     profile_switch(ProfilePhase::Other);
     SolveOutput output;
+    std::uint64_t sls_next = 50000;
+    const auto try_local = [&](bool warm) {
+        if (!config_.stochastic_search || stats_.sls_work >= config_.sls_budget ||
+            stats_.sls_attempts >= 4 || timed_out()) return false;
+        ProfileScope scope(*this, ProfilePhase::Inprocessing);
+        const auto available=std::min<std::uint64_t>(5000000,config_.sls_budget-stats_.sls_work);
+        auto local=local_search(*input,assigns_,saved_phase_,warm,
+            seed_hash(config_.seed ^ stats_.sls_attempts),available,[this](){return timed_out();});
+        ++stats_.sls_attempts;
+        stats_.sls_work+=local.work; stats_.sls_flips+=local.flips; stats_.sls_restarts+=local.restarts;
+        if (!local.found) return false;
+        stats_.sls_found=1;
+        output.result=SolveResult::Sat; output.model=std::move(local.model);
+        return true;
+    };
     if (root_unsat_) {
         log_empty();
         output.result = SolveResult::Unsat;
@@ -1146,7 +1162,9 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         if (conflict == -1 && config_.root_probe && config_.probe_start == 0)
             conflict = probe_database(config_.probe_budget);
         if (conflict == -1 && config_.watched_vivify) conflict = vivify_database(config_.vivify_budget);
-        if (conflict == -2) {
+        if (conflict == -1 && try_local(false)) {
+            // SAT witness already checked against the transformed CNF.
+        } else if (conflict == -2) {
             output.result = SolveResult::Unknown;
         } else if (conflict >= 0) {
             log_empty();
@@ -1225,6 +1243,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                             if (conflict == -2) { output.result = SolveResult::Unknown; break; }
                             if (conflict >= 0) { log_empty(); output.result = SolveResult::Unsat; break; }
                         }
+                        if (config_.stochastic_search && stats_.conflicts >= sls_next && stats_.sls_attempts < 4) {
+                            sls_next *= 4;
+                            if (try_local(true)) break;
+                        }
                     }
                     continue;
                 }
@@ -1257,6 +1279,18 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         // The full internal assignment satisfies the factored formula; its
         // original-variable projection must satisfy the caller's formula.
         output.model.resize(static_cast<std::size_t>(formula.variables));
+    }
+    if (stats_.sls_found) {
+        if (output.model.size()!=static_cast<std::size_t>(formula.variables))
+            throw std::logic_error("local search reconstructed model size");
+        for (const auto& c:formula.clauses) {
+            bool satisfied=false;
+            for (int lit:c) {
+                const auto v=static_cast<std::size_t>(lit<0?-lit:lit);
+                if (output.model[v-1]==lit) { satisfied=true;break; }
+            }
+            if (!satisfied) throw std::logic_error("local search reconstructed model failed original CNF");
+        }
     }
     if (proof_enabled_) {
         flush_proof(); proof_.flush();

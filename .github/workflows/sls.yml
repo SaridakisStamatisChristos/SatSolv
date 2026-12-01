@@ -1,0 +1,79 @@
+name: Native stochastic witness qualification
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - tools/sls_check.py
+      - .github/workflows/sls.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/sls_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output sls-certification.json
+          python3 -c "import json; d=json.load(open('sls-certification.json')); assert d['status']=='PASS' and d['certified_observations']==360"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sls-certification
+          path: sls-certification.json
+          if-no-files-found: warn
+  screen:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+      - name: Pin disjoint diagnostic shard
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          # All 30 cases, not a SAT-only or result-dependent subset.
+          cases=full['instances'][int(os.environ['SHARD'])::5]
+          m=Path('sls-manifest.json')
+          m.write_text(json.dumps({'count':len(cases),'instances':cases}))
+          common=['--experimental-target-phases','--search-warmup','1000000','--experimental-fast-core','--experimental-literal-cache']
+          def arm(name,extra):
+              return {'name':name,'kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':common+extra}
+          Path('sls-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':[arm('control',[]),arm('candidate',['--experimental-sls'])]}))
+          PY
+      - run: python3 tools/fetch_benchmarks.py --manifest sls-manifest.json --dest benchmarks/cache
+      - name: Short-budget exploratory screen (not adoption)
+        run: python3 tools/paired_campaign.py --manifest sls-manifest.json --config sls-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --time-limit 15 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --output "sls-result-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sls-screen-${{ matrix.shard }}
+          path: sls-result-*.json
+          if-no-files-found: warn

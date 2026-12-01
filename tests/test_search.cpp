@@ -1,4 +1,5 @@
 #include "satsolv/solver.hpp"
+#include "satsolv/local_search.hpp"
 
 #include <cassert>
 #include <iostream>
@@ -155,7 +156,51 @@ struct SolverSearchTestAccess {
 };
 }
 
+namespace {
+bool model_ok(const satsolv::Formula& f,const std::vector<int>& model) {
+    if (model.size()!=static_cast<std::size_t>(f.variables)) return false;
+    for (const auto& c:f.clauses) {
+        bool ok=false;
+        for (int lit:c) if (model[static_cast<std::size_t>((lit<0?-lit:lit)-1)]==lit) ok=true;
+        if (!ok) return false;
+    }
+    return true;
+}
+void stochastic_invariants() {
+    const satsolv::Formula f{5,{{1},{-1,2},{-2,3},{-3,4,5},{-4,-5},{2,2},{3,-3}}};
+    std::vector<std::int8_t> roots(6,-1),phases(6,1);
+    roots[1]=1;
+    const auto x=satsolv::local_search(f,roots,phases,false,42,100000,[]{return false;});
+    const auto y=satsolv::local_search(f,roots,phases,false,42,100000,[]{return false;});
+    assert(x.found && model_ok(f,x.model) && x.model[0]==1);
+    assert(x.model==y.model && x.work==y.work && x.flips==y.flips);
+    for (std::uint64_t budget:{0ULL,1ULL,10ULL,100ULL,1000ULL}) {
+        const auto z=satsolv::local_search(f,roots,phases,true,1,budget,[]{return false;});
+        assert(z.work<=budget);
+        if (z.found) assert(model_ok(f,z.model));
+    }
+    for (int stop=1;stop<40;++stop) {
+        int calls=0;
+        const auto z=satsolv::local_search(f,roots,phases,false,1,100000,[&]{return ++calls>=stop;});
+        if (z.found) assert(model_ok(f,z.model));
+        else assert(z.model.empty());
+    }
+    const satsolv::Formula unsat{2,{{1,2},{1,-2},{-1,2},{-1,-2}}};
+    std::vector<std::int8_t> free(3,-1),initial(3,1);
+    const auto no=satsolv::local_search(unsat,free,initial,false,1,20000,[]{return false;});
+    assert(!no.found && no.model.empty() && no.work<=20000 && no.flips>0);
+    satsolv::SolverConfig config;config.stochastic_search=true;config.sls_budget=20000;
+    config.literal_cache=true;config.fast_core=true;config.congruence=false;
+    satsolv::Solver solver(config);
+    const auto sat=solver.solve(f); assert(sat.result==satsolv::SolveResult::Sat && model_ok(f,sat.model));
+    assert(sat.stats.sls_found==1 && sat.stats.sls_attempts==1);
+    const auto u=solver.solve(unsat);assert(u.result==satsolv::SolveResult::Unsat && u.stats.sls_found==0);
+    assert(u.stats.sls_work<=config.sls_budget);
+    const auto again=solver.solve(f);assert(again.model==sat.model && again.stats.sls_work==sat.stats.sls_work);
+}
+}
 int main() {
+    stochastic_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();

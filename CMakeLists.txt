@@ -12,6 +12,7 @@ add_library(satsolv_core
     src/congruence.cpp
     src/bva.cpp
     src/strengthen.cpp
+    src/local_search.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
 target_compile_features(satsolv_core PUBLIC cxx_std_20)
