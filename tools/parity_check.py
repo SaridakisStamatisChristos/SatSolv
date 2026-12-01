@@ -58,9 +58,10 @@ def main():
     p.add_argument('--scale',type=int,default=0)
     p.add_argument('--compact',action='store_true')
     p.add_argument('--locality',action='store_true')
+    p.add_argument('--sliced',action='store_true')
     a=p.parse_args()
     records=[]
-    parity_flag='--experimental-parity-locality' if a.locality else ('--experimental-parity-compact' if a.compact else '--experimental-parity')
+    parity_flag='--experimental-parity-sliced' if a.sliced else ('--experimental-parity-locality' if a.locality else ('--experimental-parity-compact' if a.compact else '--experimental-parity'))
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
         if a.scale:

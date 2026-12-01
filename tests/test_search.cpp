@@ -223,8 +223,8 @@ void check_parity(const F& f,bool expected){
 void compact_parity_invariants(){
     auto empty=graph(6,true);empty.clauses.push_back({});
     for(const auto& f:{graph(6,true),graph(8,true),F{1,{{1},{-1}}},empty}){
-        for(bool locality:{false,true}){
-        const auto r=satsolv::refute_parity(f,100000000,[]{return false;},true,false,locality);
+        for(int policy:{0,1,2}){
+        const auto r=satsolv::refute_parity(f,100000000,[]{return false;},true,false,policy>0,policy==2);
         assert(r.refuted&&!r.proof.empty()&&r.proof.back().empty());
         auto db=f.clauses;std::size_t cursor=0;
         for(std::size_t i=0;i<r.proof.size();++i){
@@ -238,6 +238,10 @@ void compact_parity_invariants(){
         }
         assert(cursor==r.deletions.size());
         if(f.variables>1)assert(cursor>0);
+        if(policy==2){
+            assert(r.hints.size()==r.proof.size());
+            assert(r.proof.size()+r.pruned_records==r.attempted_records);
+        }
         }
     }
 }

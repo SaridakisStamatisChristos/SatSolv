@@ -139,7 +139,7 @@ class Certificate {
     ParityResult& result_;
     int fresh_;
     std::uint64_t proof_literals_=0;
-    bool compact_,lrat_,locality_;
+    bool compact_,lrat_,locality_,sliced_;
     int originals_;
     std::uint64_t hint_count_=0;
     static constexpr Id original_id=std::numeric_limits<Id>::max();
@@ -218,8 +218,63 @@ class Certificate {
         mark_gate(root(n.left),root(n.right),n.root);
         mark_tree(n.left);mark_tree(n.right);
     }
+    void slice_dependencies(){
+        const Id count=result_.proof.size();
+        if(count==0||result_.hints.size()!=count||!result_.proof.back().empty())
+            throw std::logic_error("proof slice shape");
+        std::vector<std::uint8_t> keep(count,0);
+        keep.back()=1;
+        // Exact backward dependency closure of the final empty clause.
+        // Positive antecedents are unit-propagation witnesses; negative
+        // antecedents enumerate the opposite-pivot clauses of fresh RAT
+        // definitions. Removing other additions cannot introduce an
+        // additional opposite-pivot obligation.
+        for(Id i=count;i>0;--i){
+            work_.take();
+            if(!keep[i-1])continue;
+            for(int h:result_.hints[i-1]){
+                work_.take();
+                if(!h)throw std::logic_error("zero proof hint");
+                const int id=h<0?-h:h;
+                if(id<=originals_)continue;
+                const Id dep=static_cast<Id>(id-originals_-1);
+                if(dep>=i-1)throw std::logic_error("noncausal proof hint");
+                keep[dep]=1;
+            }
+        }
+        std::vector<Id> remap(count,original_id);
+        Id used=0;
+        for(Id i=0;i<count;++i){work_.take();if(keep[i])remap[i]=used++;}
+        std::vector<Clause> proof,hints;
+        proof.reserve(used);hints.reserve(used);
+        last_.assign(used,0);proof_literals_=0;
+        for(Id i=0;i<count;++i){
+            work_.take();
+            if(!keep[i])continue;
+            const Id next=remap[i];
+            auto& hs=result_.hints[i];
+            last_[next]=next;
+            for(int& h:hs){
+                work_.take();
+                const int id=h<0?-h:h;
+                if(id<=originals_)continue;
+                const Id dep=remap[static_cast<Id>(id-originals_-1)];
+                if(dep==original_id||dep>=next)throw std::logic_error("missing retained antecedent");
+                last_[dep]=std::max(last_[dep],next);
+                const int mapped=originals_+1+static_cast<int>(dep);
+                h=h<0?-mapped:mapped;
+            }
+            proof_literals_+=result_.proof[i].size();
+            proof.push_back(std::move(result_.proof[i]));hints.push_back(std::move(hs));
+        }
+        result_.pruned_records=count-used;
+        result_.proof.swap(proof);result_.hints.swap(hints);
+        // Original clause IDs remain unchanged. No original clause or
+        // unit is deleted by the subsequent scheduling phase.
+    }
     void schedule(){
         if(!compact_)return;
+        if(sliced_)slice_dependencies();
         // Never delete originals, units, or the final empty clause.
         // Keeping extra clauses is harmless: non-definition steps are RUP,
         // and every definition pivot is new. Choose early lifetimes first
@@ -614,8 +669,8 @@ class Certificate {
         return {out,value};
     }
 public:
-    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact,bool lrat,bool locality)
-        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact||lrat),lrat_(lrat),locality_(locality),originals_(static_cast<int>(formula.clauses.size())){
+    Certificate(const Formula& formula,Work& work,ParityResult& result,bool compact,bool lrat,bool locality,bool sliced)
+        :leaves_(static_cast<Id>(formula.variables)+1),work_(work),result_(result),fresh_(formula.variables),compact_(compact||lrat||sliced),lrat_(lrat||sliced),locality_(locality||sliced),sliced_(sliced),originals_(static_cast<int>(formula.clauses.size())){
         if(compact_)for(Id i=0;i<formula.clauses.size();++i){
             auto c=formula.clauses[i];work_.take(1+c.size());
             const auto old_size=c.size();
@@ -670,7 +725,7 @@ public:
 }
 
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
-    const std::function<bool()>& interrupted,bool compact,bool lrat,bool locality){
+    const std::function<bool()>& interrupted,bool compact,bool lrat,bool locality,bool sliced){
     ParityResult result;
     if(formula.variables<1||formula.variables>200000||formula.clauses.size()>1000000||budget==0||interrupted())return result;
     Work work{result.work,budget,interrupted};
@@ -682,7 +737,7 @@ ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
         if(support.empty())support=gaussian_dependency(rows,formula.variables,work);
         if(support.empty())return result;
         result.dependency_rows=support.size();
-        Certificate certificate(formula,work,result,compact,lrat,locality);
+        Certificate certificate(formula,work,result,compact,lrat,locality,sliced);
         if(certificate.build(rows,support,formula.variables)&&!interrupted()){
             result.refuted=true;return result;
         }

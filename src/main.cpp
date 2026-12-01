@@ -59,6 +59,7 @@ void usage(std::ostream& os) {
           "  --experimental-parity proof-producing GF(2) contradiction engine\n"
           "  --experimental-parity-compact parity with proof-liveness deletion scheduling\n"
           "  --experimental-parity-locality graph-aware coarsening and direct local parity proofs\n"
+          "  --experimental-parity-sliced exact antecedent closure and proof-liveness schedule\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
@@ -129,6 +130,7 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"parity_attempted_literals\": " << s.parity_attempted_literals << ",\n"
         << "  \"parity_abort_reason\": " << s.parity_abort_reason << ",\n"
         << "  \"parity_deletions\": " << s.parity_deletions << ",\n"
+        << "  \"parity_pruned_records\": " << s.parity_pruned_records << ",\n"
         << "  \"congruence_equivalences\": " << s.congruence_equivalences << ",\n"
         << "  \"congruence_and_gates\": " << s.congruence_and_gates << ",\n"
         << "  \"congruence_work\": " << s.congruence_work << ",\n"
@@ -252,6 +254,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-parity-sliced") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; config.parity_sliced = true; continue; }
             if (arg == "--experimental-parity-locality") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-compact") { config.parity_refutation = true; config.parity_compact = true; continue; }
             if (arg == "--experimental-parity") { config.parity_refutation = true; continue; }
