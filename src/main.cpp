@@ -56,6 +56,7 @@ void usage(std::ostream& os) {
           "  --experimental-fast-core exact heap and reduction optimizations\n"
           "  --experimental-fast-bcp reuse known unassigned/value state\n"
           "  --experimental-literal-cache fast BCP with dual-polarity values\n"
+          "  --experimental-lrb learning-rate conflict-participation branching\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
           "  --probe-start <n> first probing conflict budget (default: 1000000)\n"
@@ -115,6 +116,9 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"bva_variables_added\": " << s.bva_variables_added << ",\n"
         << "  \"bva_clauses_removed\": " << s.bva_clauses_removed << ",\n"
         << "  \"bva_literals_saved\": " << s.bva_literals_saved << ",\n"
+        << "  \"lrb_rewards\": " << s.lrb_rewards << ",\n"
+        << "  \"lrb_participations\": " << s.lrb_participations << ",\n"
+        << "  \"lrb_decisions\": " << s.lrb_decisions << ",\n"
         << "  \"congruence_equivalences\": " << s.congruence_equivalences << ",\n"
         << "  \"congruence_and_gates\": " << s.congruence_and_gates << ",\n"
         << "  \"congruence_work\": " << s.congruence_work << ",\n"
@@ -237,6 +241,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-lrb") { config.learning_rate_branching = true; continue; }
             if (arg == "--experimental-literal-cache") { config.fast_bcp = true; config.literal_cache = true; continue; }
             if (arg == "--experimental-simplify") { config.simplify = true; continue; }
             if (arg == "--experimental-binary-minimize") { config.binary_minimize = true; continue; }
