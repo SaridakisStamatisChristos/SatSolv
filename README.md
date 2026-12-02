@@ -1,6 +1,6 @@
-# SatSolv — Core v17
+# SatSolv — Core v19
 
-**Active baseline: Core v17.** See [current baseline, qualified invocation and CI policy](docs/active-baseline.md). Historical experimental sections below describe prior research, not active release candidates.
+**Active baseline: Core v19.** See [current baseline, qualified invocation and CI policy](docs/active-baseline.md). Historical experimental sections below describe prior research, not active release candidates.
 
 SatSolv is a native C++20 CDCL SAT solver built around a falsifiable correctness contract: SAT answers are checked by an independent model evaluator, and certified UNSAT answers carry DRAT proofs for independent `drat-trim` verification.
 

@@ -7,7 +7,7 @@ on:
       - 'tests/**'
       - 'tools/**'
       - 'benchmarks/**'
-      - 'evidence/core-v17-baseline.json'
+      - 'evidence/core-v19-baseline.json'
       - 'CMakeLists.txt'
       - '.github/workflows/current-v15.yml'
   workflow_dispatch:
@@ -30,7 +30,7 @@ jobs:
           git clone https://github.com/tanyongkiam/cake_lpr.git /tmp/cake_lpr
           git -C /tmp/cake_lpr checkout 033aad53d1733bd4b8ca41cf6f1b5fb5d84f8de2
           (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
-          python3 tools/current_v17_gate_check.py
+          python3 tools/current_v19_gate_check.py
           python3 tools/sparse_hall_model_audit.py
           python3 tools/local_walk_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output local-walk-certification.json
           python3 tools/split_probe_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output split-probe-certification.json
@@ -78,8 +78,8 @@ jobs:
           cases=full['instances'][int(os.environ['SHARD'])::6]
           m=Path('sparse-hall-manifest.json')
           m.write_text(json.dumps({'count':len(cases),'instances':cases}))
-          profile=json.load(open('evidence/core-v17-baseline.json'))
-          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']+['--experimental-split-probe']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          profile=json.load(open('evidence/core-v19-baseline.json'))
+          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
           Path('sparse-hall-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
           PY
       - run: python3 tools/fetch_benchmarks.py --manifest sparse-hall-manifest.json --dest benchmarks/cache
@@ -100,11 +100,11 @@ jobs:
           pattern: sparse-hall-shard-*
           path: sparse-hall-evidence
           merge-multiple: true
-      - run: python3 tools/current_v17_gate.py --manifest benchmarks/competition_manifest.json --baseline evidence/core-v17-baseline.json --directory sparse-hall-evidence --commit "$GITHUB_SHA" --output sparse-hall-summary.json
+      - run: python3 tools/current_v19_gate.py --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --directory sparse-hall-evidence --commit "$GITHUB_SHA" --output sparse-hall-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: sparse-hall-aggregate
           path: sparse-hall-summary.json
           if-no-files-found: warn
-      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['successor_gate'] and d['strict_kissat_numerical_superiority'], 'v19 retention/gain/Kissat gate failed; preserve v17'"
+      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['retention_gate'] and d['strict_kissat_numerical_superiority'], 'v19 baseline retention/superiority failed'"
