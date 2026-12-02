@@ -1,4 +1,4 @@
-name: Current Core v15 qualification
+name: Current Core v16 qualification
 on:
   pull_request:
     paths:
@@ -32,13 +32,16 @@ jobs:
           (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
           python3 tools/current_v15_gate_check.py
           python3 tools/sparse_hall_model_audit.py
+          python3 tools/incidence_hall_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --cake /tmp/cake_lpr/cake_lpr --output incidence-hall-certification.json
           python3 tools/sparse_hall_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --cake /tmp/cake_lpr/cake_lpr --output sparse-hall-certification.json
           python3 -c "import json; d=json.load(open('sparse-hall-certification.json')); assert d['status']=='PASS' and len(d['rows'])==128"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: sparse-hall-certification
-          path: sparse-hall-certification.json
+          path: |
+            sparse-hall-certification.json
+            incidence-hall-certification.json
           if-no-files-found: warn
   qualification:
     needs: certify
@@ -74,7 +77,7 @@ jobs:
           m=Path('sparse-hall-manifest.json')
           m.write_text(json.dumps({'count':len(cases),'instances':cases}))
           profile=json.load(open('evidence/core-v15-baseline.json'))
-          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']+['--experimental-parity-incidence-hall']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
           Path('sparse-hall-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
           PY
       - run: python3 tools/fetch_benchmarks.py --manifest sparse-hall-manifest.json --dest benchmarks/cache
@@ -102,4 +105,4 @@ jobs:
           name: sparse-hall-aggregate
           path: sparse-hall-summary.json
           if-no-files-found: warn
-      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['retention_gate'], 'current v15 baseline retention failed'"
+      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['successor_gate'], 'v16 gain/retention gate failed; preserve v15'"

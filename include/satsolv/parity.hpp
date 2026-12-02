@@ -25,6 +25,6 @@ struct ParityResult {
 ParityResult refute_parity(const Formula& formula,std::uint64_t budget,
     const std::function<bool()>& interrupted,bool compact=false,bool lrat=false,bool locality=false,bool sliced=false);
 ParityResult refute_or_collapse(const Formula& formula,std::uint64_t budget,const std::function<bool()>& interrupted);
-ParityResult refute_cardinality(const Formula& formula,std::uint64_t budget,const std::function<bool()>& interrupted,bool sparse_hall=false);
+ParityResult refute_cardinality(const Formula& formula,std::uint64_t budget,const std::function<bool()>& interrupted,bool sparse_hall=false,bool incidence_hall=false);
 std::uint64_t write_parity_lrat(const ParityResult& result,std::size_t original_clauses,const std::filesystem::path& output);
 }

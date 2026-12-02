@@ -11,6 +11,9 @@ b=json.loads(Path('evidence/core-v15-baseline.json').read_text())
 rows={n:{'candidate':rec(),'kissat':rec(False,60)} for n in b['solved_instances']}
 for i in range(16):rows['extra'+str(i)]={'candidate':rec(False,60),'kissat':rec(False,60)}
 assert retention(rows,b)['retention_gate']
+assert not retention(rows,b)['successor_gate']
+new=copy.deepcopy(rows);new['extra0']['candidate']=rec()
+assert retention(new,b)['successor_gate']
 for field,value in [('verified',False),('timed_out',True),('elapsed',60.01),('result','UNKNOWN')]:
     bad=copy.deepcopy(rows);bad[b['solved_instances'][0]]['candidate'][field]=value
     bad['extra0']['candidate']=rec()

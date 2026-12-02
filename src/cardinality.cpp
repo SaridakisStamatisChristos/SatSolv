@@ -40,6 +40,7 @@ class Discover {
     Work& work;
     const Formula& input;
     bool sparse_hall;
+    bool incidence_hall;
     std::map<Pair,int> binary;
     std::vector<Group> groups;
     int exclude(int a,int b){
@@ -319,8 +320,76 @@ class Discover {
         work.budget=limit;
         return found;
     }
+    // Exact-cover incidence recovery: signed literals are edges between
+    // original exact-one obligations. Singleton edges get virtual capacity
+    // nodes, which may never serve as ALO rows. Discover only; verify() checks
+    // the original ALO IDs, variable disjointness and every column mutex.
+    Witness incidence_cover(){
+        groups.clear(); // sparse_cover can have aborted with temporary nodes
+        std::set<Clause> known;
+        for(Id i=0;i<input.clauses.size();++i){
+            const auto& src=input.clauses[i];work.take(1+src.size());
+            if(src.empty()||src.size()>64)continue;
+            Clause c=src;std::sort(c.begin(),c.end());
+            if(std::adjacent_find(c.begin(),c.end())!=c.end())continue;
+            bool taut=false;
+            for(int l:c){work.take();if(std::binary_search(c.begin(),c.end(),-l)){taut=true;break;}}
+            if(taut||!exact(Group{c,0})||!known.insert(c).second)continue;
+            if(groups.size()>=group_cap)return {};
+            groups.push_back({std::move(c),static_cast<int>(i)+1});
+        }
+        const Id real=groups.size();
+        if(real<2)return {};
+        std::map<int,std::vector<Id>> incidence;
+        for(Id i=0;i<real;++i)for(int l:groups[i].lits){
+            work.take();incidence[l].push_back(i);
+        }
+        // A literal in >2 exact-one obligations is not a graph edge.
+        // Leave it in incidence: the connected component is rejected below.
+        for(auto& entry:incidence){
+            work.take();
+            if(entry.second.size()!=1)continue;
+            if(groups.size()>=group_cap)return {};
+            entry.second.push_back(groups.size());
+            groups.push_back({{entry.first},0});
+        }
+        std::vector<int> color(groups.size(),-1);
+        for(Id seed=0;seed<real;++seed){
+            work.take();if(color[seed]>=0)continue;
+            std::vector<Id> queue{seed},sides[2];color[seed]=0;bool valid=true;
+            for(Id head=0;head<queue.size();++head){
+                work.take();
+                const Id u=queue[head];sides[color[u]].push_back(u);
+                for(int l:groups[u].lits){
+                    work.take();const auto& occ=incidence.at(l);
+                    if(occ.size()!=2)valid=false;
+                    for(Id v:occ){
+                        work.take();if(v==u)continue;
+                        if(color[v]<0){color[v]=1-color[u];queue.push_back(v);}
+                        else if(color[v]==color[u])valid=false;
+                    }
+                }
+            }
+            if(!valid)continue;
+            for(unsigned orientation=0;orientation<2;++orientation){
+                std::vector<Id> left;
+                for(Id u:sides[orientation]){work.take();if(u<real)left.push_back(u);}
+                auto w=hall(left,sides[1-orientation],incidence);
+                if(w.kind){w.kind=4;return w;}
+            }
+        }
+        return {};
+    }
+    Witness bounded_incidence(){
+        const auto limit=work.budget;
+        work.budget=work.out.work+std::min<std::uint64_t>(3000000,limit-work.out.work);
+        Witness found;
+        try{found=incidence_cover();}
+        catch(const Stop&){work.budget=limit;return {};}
+        work.budget=limit;return found;
+    }
 public:
-    Discover(Work& w,const Formula& f,bool sparse):work(w),input(f),sparse_hall(sparse){}
+    Discover(Work& w,const Formula& f,bool sparse,bool incidence):work(w),input(f),sparse_hall(sparse),incidence_hall(incidence){}
     Witness run(){
         std::set<Clause> known;
         for(Id i=0;i<input.clauses.size();++i){
@@ -345,8 +414,10 @@ public:
             if(binary.contains(key(-p.first,-p.second)))groups.push_back({{p.first,p.second},b.second});
         }
         auto w=matching();if(w.kind)return w;
-        w=aligned();if(w.kind||!sparse_hall)return w;
-        return sparse_cover();
+        w=aligned();if(w.kind)return w;
+        if(sparse_hall){w=sparse_cover();if(w.kind)return w;}
+        if(incidence_hall)return bounded_incidence();
+        return {};
     }
     Grid verify(const Witness& w){
         Grid g;g.cells=w.cells;g.alo=w.alo;
@@ -513,12 +584,12 @@ public:
     void finish(){out.extensions=static_cast<std::uint64_t>(fresh-input.variables);out.proof_variables=fresh;out.attempted_records=out.proof.size();out.attempted_literals=literals;}
 };
 }
-ParityResult refute_cardinality(const Formula& input,std::uint64_t budget,const std::function<bool()>& interrupted,bool sparse_hall){
+ParityResult refute_cardinality(const Formula& input,std::uint64_t budget,const std::function<bool()>& interrupted,bool sparse_hall,bool incidence_hall){
     ParityResult out;
     if(input.variables<2||input.variables>200000||input.clauses.size()>300000||!budget||interrupted())return out;
     Work work{out,budget,interrupted};
     try{
-        Discover detect(work,input,sparse_hall);auto w=detect.run();
+        Discover detect(work,input,sparse_hall,incidence_hall);auto w=detect.run();
         if(!w.kind)return out;
         auto g=detect.verify(w);
         out.cardinality_rows=g.cells.size();out.cardinality_columns=g.cells[0].size();out.cardinality_kind=w.kind;
