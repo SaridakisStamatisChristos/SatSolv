@@ -10,6 +10,28 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
+    static void reach_minimize_invariants(){
+        SolverConfig config;config.reach_minimize=true;config.reach_minimize_start=0;config.reach_minimize_budget=64;
+        Solver solver(config);solver.reset(6);
+        // 2 -> 3 -> 4. In a clause containing 2 and 4, 2 is redundant.
+        solver.add_clause({-2,3},false);solver.add_clause({-3,4},false);
+        std::vector<int> c{1,2,4,5};
+        solver.minimize_clause(c);
+        assert((c==std::vector<int>{1,4,5}));
+        assert(solver.stats_.reach_minimize_removed==1&&solver.stats_.reach_minimize_work<=64);
+        solver.config_.reach_minimize_budget=1;c={1,2,4,5};
+        solver.minimize_clause(c);assert((c==std::vector<int>{1,2,4,5}));
+        solver.config_.reach_minimize_budget=64;c={1,2,5,6};
+        solver.minimize_clause(c);assert((c==std::vector<int>{1,2,5,6}));
+        solver.reach_epoch_=std::numeric_limits<std::uint64_t>::max();
+        c={1,2,4,5};solver.minimize_clause(c);assert(c.size()==3);
+        solver.reset(6);assert(solver.reach_epoch_==0&&solver.stats_.reach_minimize_removed==0);
+        // A failed-literal path alone is deliberately not used.
+        solver.add_clause({-2,3},false);solver.add_clause({-3,-2},false);
+        c={1,2,4};solver.minimize_clause(c);assert((c==std::vector<int>{1,2,4}));
+        solver.config_.reach_minimize_start=1;c={1,2,4};
+        solver.minimize_clause(c);assert(c.size()==3);
+    }
     static void split_probe_invariants(){
         SolverConfig config;config.fast_core=true;config.literal_cache=true;
         Solver solver(config);solver.reset(5);
@@ -334,6 +356,7 @@ void parity_invariants(){
 int main() {
     parity_invariants();
     satsolv::SolverSearchTestAccess::split_probe_invariants();
+    satsolv::SolverSearchTestAccess::reach_minimize_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
