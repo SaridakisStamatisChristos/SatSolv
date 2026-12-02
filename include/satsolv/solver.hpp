@@ -63,6 +63,7 @@ struct SolverConfig {
     bool parity_locality = false;
     bool parity_sliced = false;
     bool parity_lrat_output = false;
+    bool parity_or_collapse = false;
     bool deep_minimize = false;
     std::uint64_t deep_minimize_budget = 2048;
     std::uint64_t parity_budget = 100000000;
@@ -140,6 +141,7 @@ struct SolverStats {
     std::uint64_t parity_work=0, parity_equations=0, parity_dependency_rows=0, parity_extensions=0, parity_refuted=0, parity_proof_clauses=0;
     std::uint64_t deep_minimize_work=0, deep_minimize_attempts=0, deep_minimize_removed=0;
     bool proof_is_lrat=false;
+    std::uint64_t parity_collapsed_pairs=0, parity_collapsed_clauses=0;
     std::uint64_t parity_attempted_records=0, parity_attempted_literals=0, parity_abort_reason=0, parity_deletions=0, parity_pruned_records=0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;

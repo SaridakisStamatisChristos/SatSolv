@@ -1052,12 +1052,17 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     }
     ParityResult parity;
     if(config_.parity_refutation) parity=refute_parity(formula,config_.parity_budget,[this](){return timed_out();},config_.parity_compact,config_.parity_lrat_output,config_.parity_locality,config_.parity_sliced);
+    if(!parity.refuted&&config_.parity_or_collapse&&config_.parity_lrat_output&&parity.work<config_.parity_budget&&!timed_out()){
+        auto reduced=refute_or_collapse(formula,config_.parity_budget-parity.work,[this](){return timed_out();});
+        if(reduced.refuted){reduced.work+=parity.work;parity=std::move(reduced);}
+        else{parity.work+=reduced.work;parity.collapsed_pairs=reduced.collapsed_pairs;parity.collapsed_clauses=reduced.collapsed_clauses;}
+    }
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
         if(config_.profile_core)profile_last_=start_time_;
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
-        stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_extensions=parity.extensions;
+        stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_collapsed_pairs=parity.collapsed_pairs;stats_.parity_collapsed_clauses=parity.collapsed_clauses;stats_.parity_extensions=parity.extensions;
         stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();stats_.parity_pruned_records=parity.pruned_records;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path&&config_.parity_lrat_output){
@@ -1100,7 +1105,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     reset(bva_input.variables);
     if (config_.profile_core) profile_last_ = start_time_;
     stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
-    stats_.parity_dependency_rows=parity.dependency_rows;
+    stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_collapsed_pairs=parity.collapsed_pairs;stats_.parity_collapsed_clauses=parity.collapsed_clauses;
     stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
     stats_.parity_abort_reason=parity.abort_reason;
     stats_.bva_work = factored.work;
