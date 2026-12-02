@@ -1058,7 +1058,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         else{parity.work+=reduced.work;parity.collapsed_pairs=reduced.collapsed_pairs;parity.collapsed_clauses=reduced.collapsed_clauses;}
     }
     if(!parity.refuted&&config_.parity_cardinality&&config_.parity_lrat_output&&parity.work<config_.parity_budget&&!timed_out()){
-        auto count=refute_cardinality(formula,config_.parity_budget-parity.work,[this](){return timed_out();},config_.parity_sparse_hall);
+        auto count=refute_cardinality(formula,config_.parity_budget-parity.work,[this](){return timed_out();},config_.parity_sparse_hall,config_.parity_incidence_hall);
         if(count.refuted){count.work+=parity.work;count.collapsed_pairs=parity.collapsed_pairs;count.collapsed_clauses=parity.collapsed_clauses;parity=std::move(count);}
         else{parity.work+=count.work;parity.cardinality_rows=count.cardinality_rows;parity.cardinality_columns=count.cardinality_columns;parity.cardinality_kind=count.cardinality_kind;}
     }
