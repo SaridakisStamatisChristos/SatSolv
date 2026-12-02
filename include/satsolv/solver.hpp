@@ -54,6 +54,8 @@ struct SolverConfig {
     bool strengthen_keep_activity = false;
     bool root_probe = false;
     bool split_probe = false;
+    bool split_equivalence = false;
+    std::uint64_t split_equivalence_start = 400000;
     std::uint64_t split_probe_budget = 2000000;
     std::uint64_t split_probe_start = 200000;
     bool experimental_bva = false;
@@ -153,6 +155,7 @@ struct SolverStats {
     std::uint64_t parity_collapsed_pairs=0, parity_collapsed_clauses=0;
     std::uint64_t cardinality_rows=0, cardinality_columns=0, cardinality_kind=0;
     std::uint64_t parity_attempted_records=0, parity_attempted_literals=0, parity_abort_reason=0, parity_deletions=0, parity_pruned_records=0;
+    std::uint64_t split_equivalence_pairs=0, split_equivalence_binaries=0;
     std::uint64_t split_probe_rounds=0, split_probe_work=0, split_probe_pairs=0, split_probe_units=0, split_probe_binaries=0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;

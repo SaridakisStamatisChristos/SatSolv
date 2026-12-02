@@ -55,6 +55,8 @@ void usage(std::ostream& os) {
           "  --strengthen-keep-activity preserve pre-strengthening occurrence priorities\n"
           "  --experimental-root-probe learn bounded watched-propagation implications\n"
           "  --experimental-split-probe proof-producing two-sided common consequences\n"
+          "  --experimental-split-equivalence learn signed branch equivalences as RUP binaries\n"
+          "  --split-equivalence-start <n> first conflict threshold (default: 400000)\n"
           "  --split-probe-budget <n> work per root round (default: 2000000)\n"
           "  --split-probe-start <n> first conflict trigger (default: 200000)\n"
           "  --experimental-bva  bounded clause variable addition (RAT proof)\n"
@@ -197,6 +199,8 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"probe_work\": " << s.probe_work << ",\n"
         << "  \"probe_attempts\": " << s.probe_attempts << ",\n"
         << "  \"probe_rounds\": " << s.probe_rounds << ",\n"
+        << "  \"split_equivalence_pairs\": " << s.split_equivalence_pairs << ",\n"
+        << "  \"split_equivalence_binaries\": " << s.split_equivalence_binaries << ",\n"
         << "  \"split_probe_rounds\": " << s.split_probe_rounds << ",\n"
         << "  \"split_probe_work\": " << s.split_probe_work << ",\n"
         << "  \"split_probe_pairs\": " << s.split_probe_pairs << ",\n"
@@ -248,7 +252,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--split-equivalence-start" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -257,6 +261,7 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--split-equivalence-start") config.split_equivalence_start = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-budget") config.split_probe_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-start") config.split_probe_start = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
@@ -288,6 +293,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-short-ssr") { config.short_ssr = true; continue; }
             if (arg == "--experimental-implication-strengthen") { config.implication_strengthen = true; continue; }
             if (arg == "--strengthen-keep-activity") { config.strengthen_keep_activity = true; continue; }
+            if (arg == "--experimental-split-equivalence") { config.split_probe = true; config.split_equivalence = true; continue; }
             if (arg == "--experimental-split-probe") { config.split_probe = true; continue; }
             if (arg == "--experimental-root-probe") { config.root_probe = true; continue; }
             if (arg == "--experimental-bva") { config.experimental_bva = true; continue; }
