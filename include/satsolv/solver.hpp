@@ -68,6 +68,9 @@ struct SolverConfig {
     bool parity_sparse_hall = false;
     bool deep_minimize = false;
     bool local_walk = false;
+    bool reduced_walk = false;
+    std::uint64_t reduced_walk_budget = 150000000;
+    std::uint64_t reduced_walk_eliminate_budget = 12000000;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;
     std::uint64_t deep_minimize_budget = 2048;
@@ -125,6 +128,7 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
+    std::uint64_t reduced_walk_attempts=0, reduced_walk_work=0, reduced_walk_elimination_work=0, reduced_walk_eliminated=0, reduced_walk_clauses=0, reduced_walk_flips=0, reduced_walk_validation_work=0, reduced_walk_found=0, reduced_walk_rejected=0;
     std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
     std::uint64_t target_captures = 0;
     std::uint64_t target_phase_writes = 0;
