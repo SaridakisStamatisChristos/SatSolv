@@ -14,6 +14,7 @@ add_library(satsolv_core
     src/parity.cpp
     src/or_collapse.cpp
     src/cardinality.cpp
+    src/circuit_parity.cpp
     src/strengthen.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
