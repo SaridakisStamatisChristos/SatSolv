@@ -15,3 +15,6 @@ For any selected row, its original ALO forces one or more cells true. Every colu
 
 ## Limits
 Greedy row packing/column covering is incomplete; multiple covers may exist. Discovery time and proof size are bounded by existing work and certificate caps. Existing v13 recognition can consume the available budget before this pass. The original corpus was examined for failure attribution, not used as solver routing data. A successful frozen gate would still require separate unseen-corpus validation.
+
+## Falsification and repair
+The independent mathematical model rejected the initial arbitrary signed tie-break (fixture seed 15101): a complementary exact-binary row could be selected instead of the orientation participating in cross-row exclusions. The repair ranks equal-width ALO rows by their signed binary-exclusion degree; both size orders and original-order fallback remain formula-local and bounded. Locally executed model audit: all 12 positive and 20 negative fixtures reproduced; 1,200 seeded random small formulas, 543 satisfiable, 330 Hall deficits, no false refutations. This is mathematical model evidence, not compiled C++ or formal checker evidence. The reproducible model audit is in tools/sparse_hall_model_audit.py; CI separately runs native certification.

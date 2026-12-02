@@ -222,9 +222,27 @@ class Discover {
         std::vector<Id> ranked;
         ranked.reserve(original_size);
         for(Id i=0;i<original_size;++i){work.take();ranked.push_back(i);}
-        if(order!=2)std::stable_sort(ranked.begin(),ranked.end(),[&](Id a,Id b){
-            return order==0?groups[a].lits.size()<groups[b].lits.size():groups[a].lits.size()>groups[b].lits.size();
-        });
+        // Both polarities of an exact binary row can be valid ALOs.
+        // Prefer the signed orientation with more witnessed exclusion edges
+        // before selecting variable-disjoint rows. This is formula-local;
+        // it cannot strengthen any logical claim or bypass verify().
+        if(order!=2){
+            std::map<int,Id> degree;
+            for(const auto& entry:binary){
+                work.take();
+                ++degree[-entry.first.first];++degree[-entry.first.second];
+            }
+            std::vector<Id> score(original_size,0);
+            for(Id i=0;i<original_size;++i)for(int l:groups[i].lits){
+                work.take();const auto it=degree.find(l);
+                if(it!=degree.end())score[i]+=it->second;
+            }
+            std::stable_sort(ranked.begin(),ranked.end(),[&](Id a,Id b){
+                const Id aw=groups[a].lits.size(),bw=groups[b].lits.size();
+                if(aw!=bw)return order==0?aw<bw:aw>bw;
+                return score[a]>score[b];
+            });
+        }
         std::vector<Id> left;
         std::set<int> occupied;
         std::map<int,Id> owner;
