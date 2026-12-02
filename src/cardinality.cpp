@@ -39,6 +39,7 @@ struct Witness {std::vector<Clause> cells;std::vector<int> alo;unsigned kind=0;}
 class Discover {
     Work& work;
     const Formula& input;
+    bool sparse_hall;
     std::map<Pair,int> binary;
     std::vector<Group> groups;
     int exclude(int a,int b){
@@ -211,8 +212,97 @@ class Discover {
         }
         return {};
     }
+    // Construct candidate capacity-one columns without requiring a column ALO.
+    // Every selected row is an original ALO; every column is an explicitly
+    // pairwise-excluded clique. A greedy cover is only a witness search, never
+    // a proof that no other cover exists. The existing independent verify()
+    // and LRAT constructor remain the sole acceptance path.
+    Witness cover_hall(unsigned order){
+        const Id original_size=groups.size();
+        std::vector<Id> ranked;
+        ranked.reserve(original_size);
+        for(Id i=0;i<original_size;++i){work.take();ranked.push_back(i);}
+        if(order!=2)std::stable_sort(ranked.begin(),ranked.end(),[&](Id a,Id b){
+            return order==0?groups[a].lits.size()<groups[b].lits.size():groups[a].lits.size()>groups[b].lits.size();
+        });
+        std::vector<Id> left;
+        std::set<int> occupied;
+        std::map<int,Id> owner;
+        for(Id i:ranked){
+            bool disjoint=true;
+            for(int l:groups[i].lits){work.take();if(occupied.contains(var(l)))disjoint=false;}
+            if(!disjoint)continue;
+            left.push_back(i);
+            for(int l:groups[i].lits){work.take();occupied.insert(var(l));owner.emplace(l,i);}
+        }
+        if(left.size()<2)return {};
+        std::map<int,Clause> neighbors;
+        for(const auto& entry:binary){
+            work.take();
+            const int a=-entry.first.first,b=-entry.first.second;
+            const auto ia=owner.find(a),ib=owner.find(b);
+            if(ia==owner.end()||ib==owner.end()||ia->second==ib->second)continue;
+            neighbors[a].push_back(b);neighbors[b].push_back(a);
+        }
+        std::vector<Clause> columns;
+        std::map<int,Id> placed;
+        for(Id i:left)for(int l:groups[i].lits){
+            work.take();
+            std::map<Id,Id> hits;
+            const auto n=neighbors.find(l);
+            if(n!=neighbors.end())for(int x:n->second){
+                work.take();
+                const auto p=placed.find(x);
+                if(p!=placed.end())++hits[p->second];
+            }
+            Id chosen=columns.size(),best=0;
+            for(const auto& h:hits){
+                work.take();
+                if(h.second==columns[h.first].size()&&h.second>best){chosen=h.first;best=h.second;}
+            }
+            if(chosen==columns.size()){
+                if(columns.size()>=group_cap)return {};
+                columns.emplace_back();
+            }
+            columns[chosen].push_back(l);
+            placed.emplace(l,chosen);
+        }
+        std::vector<Id> right;
+        std::map<int,std::vector<Id>> incidence;
+        for(Id j=0;j<columns.size();++j){
+            work.take();
+            const Id synthetic=groups.size();
+            right.push_back(synthetic);
+            for(int l:columns[j]){work.take();incidence.emplace(l,std::vector<Id>{owner.at(l),synthetic});}
+            groups.push_back({std::move(columns[j]),0});
+        }
+        auto w=hall(left,right,incidence);
+        groups.resize(original_size);
+        if(w.kind)w.kind=3;
+        return w;
+    }
+    Witness sparse_cover(){
+        // Retain original v13 search order and add unit ALOs only after it
+        // finds no witness. Additional discovery has a fixed work ceiling;
+        // the successful witness's proof uses the unchanged remaining budget.
+        const auto limit=work.budget;
+        work.budget=work.out.work+std::min<std::uint64_t>(3000000,limit-work.out.work);
+        Witness found;
+        try{
+            std::set<int> units;
+            for(Id i=0;i<input.clauses.size()&&groups.size()<group_cap;++i){
+                work.take();
+                const auto& c=input.clauses[i];
+                if(c.size()==1&&units.insert(c[0]).second)
+                    groups.push_back({c,static_cast<int>(i)+1});
+            }
+            for(unsigned order=0;order<3&&!found.kind;++order)found=cover_hall(order);
+        }catch(const Stop&){work.budget=limit;return {};}
+        work.budget=limit;
+        return found;
+    }
 public:
-    Discover(Work& w,const Formula& f):work(w),input(f){}
+    Discover(Work& w,const Formula& f,bool sparse):work(w),input(f),sparse_hall(sparse){}
     Witness run(){
         std::set<Clause> known;
         for(Id i=0;i<input.clauses.size();++i){
@@ -237,7 +327,8 @@ public:
             if(binary.contains(key(-p.first,-p.second)))groups.push_back({{p.first,p.second},b.second});
         }
         auto w=matching();if(w.kind)return w;
-        return aligned();
+        w=aligned();if(w.kind||!sparse_hall)return w;
+        return sparse_cover();
     }
     Grid verify(const Witness& w){
         Grid g;g.cells=w.cells;g.alo=w.alo;
@@ -404,12 +495,12 @@ public:
     void finish(){out.extensions=static_cast<std::uint64_t>(fresh-input.variables);out.proof_variables=fresh;out.attempted_records=out.proof.size();out.attempted_literals=literals;}
 };
 }
-ParityResult refute_cardinality(const Formula& input,std::uint64_t budget,const std::function<bool()>& interrupted){
+ParityResult refute_cardinality(const Formula& input,std::uint64_t budget,const std::function<bool()>& interrupted,bool sparse_hall){
     ParityResult out;
     if(input.variables<2||input.variables>200000||input.clauses.size()>300000||!budget||interrupted())return out;
     Work work{out,budget,interrupted};
     try{
-        Discover detect(work,input);auto w=detect.run();
+        Discover detect(work,input,sparse_hall);auto w=detect.run();
         if(!w.kind)return out;
         auto g=detect.verify(w);
         out.cardinality_rows=g.cells.size();out.cardinality_columns=g.cells[0].size();out.cardinality_kind=w.kind;
