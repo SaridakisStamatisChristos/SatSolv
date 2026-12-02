@@ -481,7 +481,15 @@ int Solver::split_probe_database(std::uint64_t budget) {
     for(int v:candidates)order_heap_.update(v,config_.fast_core);
     const auto root_phases=saved_phase_;
     std::vector<std::int8_t> positive(static_cast<std::size_t>(nvars_)+1,-1);
-    std::vector<int> marked, common;
+    std::vector<int> marked, common, opposite;
+    const bool equivalences=config_.split_equivalence&&stats_.conflicts>=config_.split_equivalence_start;
+    const auto exists=[&](int a,int b){
+        for(const auto& edge:binary_watches_[static_cast<std::size_t>(lit_index(a))]){
+            if(!charge())return true; // exhausted: conservatively skip
+            if(edge.implied==b)return true;
+        }
+        return false;
+    };
     auto unit=[&](int lit)->int{
         if(value_lit(lit)==1)return -1;
         log_clause({lit});
@@ -493,7 +501,7 @@ int Solver::split_probe_database(std::uint64_t budget) {
     for(int v:candidates){
         if(!probe_left_||timed_out())break;
         if(assigns_[static_cast<std::size_t>(v)]>=0)continue;
-        marked.clear();common.clear();
+        marked.clear();common.clear();opposite.clear();
         bool complete=true;int failed=0;
         for(int sign:{1,-1}){
             const int assumption=sign*v;
@@ -516,6 +524,8 @@ int Solver::split_probe_database(std::uint64_t budget) {
                         positive[x]=static_cast<std::int8_t>(l>0);marked.push_back(l);
                     }else if(positive[x]==static_cast<std::int8_t>(l>0)&&common.size()<32){
                         common.push_back(l);
+                    }else if(equivalences&&positive[x]>=0&&positive[x]!=static_cast<std::int8_t>(l>0)&&opposite.size()<16){
+                        opposite.push_back(-l); // positive assumption entails this literal
                     }
                 }
             }
@@ -544,6 +554,22 @@ int Solver::split_probe_database(std::uint64_t budget) {
                 stats_.split_probe_binaries+=2;
                 conflict=unit(l);
                 if(conflict!=-1)return conflict;
+            }
+            // Opposite consequences certify v <=> l. Both branch traces
+            // remain valid after adding common units. Do not rewrite variables
+            // or delete clauses: these are ordinary persistent RUP binaries.
+            for(int l:opposite){
+                if(!charge()||timed_out())break;
+                if(value_lit(v)>=0||value_lit(l)>=0||var(l)==v)continue;
+                const bool first=exists(-v,l), second=exists(v,-l);
+                if(!probe_left_||timed_out())break;
+                if(first&&second)continue;
+                // Both new watches start unassigned at the root.
+                if(!first){log_clause({-v,l});add_clause({-v,l},true,2);
+                    ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[2];++stats_.split_equivalence_binaries;}
+                if(!second){log_clause({v,-l});add_clause({v,-l},true,2);
+                    ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[2];++stats_.split_equivalence_binaries;}
+                ++stats_.split_equivalence_pairs;
             }
         }
     }

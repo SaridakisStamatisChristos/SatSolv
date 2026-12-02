@@ -10,6 +10,31 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
+    static void split_equivalence_invariants(){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        config.split_equivalence=true;config.split_equivalence_start=0;
+        Solver solver(config);solver.reset(4);
+        // Long implication cycle yields equivalent signed variables, with
+        // missing direct binaries. No literal is forced at the root.
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{-2,-3},{3,4},{-4,1}})
+            solver.add_clause(c,false);
+        assert(solver.split_probe_database(0)==-1&&solver.stats_.split_equivalence_pairs==0);
+        const auto old=solver.saved_phase_;
+        assert(solver.split_probe_database(100000)==-1);
+        assert(solver.stats_.split_equivalence_pairs>0&&solver.stats_.split_equivalence_binaries>0);
+        assert(solver.decision_level()==0&&solver.trail_.empty()&&!solver.probing_);
+        assert(solver.saved_phase_==old&&solver.stats_.split_probe_work<=100000);
+        // Once the closure exists, a second pass must not emit duplicates.
+        const auto count=solver.stats_.split_equivalence_binaries;
+        assert(solver.split_probe_database(100000)==-1);
+        assert(solver.stats_.split_equivalence_binaries==count);
+        solver.reset(4);
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{-2,-3},{3,4},{-4,1}})
+            solver.add_clause(c,false);
+        config.split_equivalence_start=1;
+        solver.config_=config;
+        assert(solver.split_probe_database(100000)==-1&&solver.stats_.split_equivalence_pairs==0);
+    }
     static void split_probe_invariants(){
         SolverConfig config;config.fast_core=true;config.literal_cache=true;
         Solver solver(config);solver.reset(5);
@@ -334,6 +359,7 @@ void parity_invariants(){
 int main() {
     parity_invariants();
     satsolv::SolverSearchTestAccess::split_probe_invariants();
+    satsolv::SolverSearchTestAccess::split_equivalence_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
