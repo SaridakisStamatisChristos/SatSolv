@@ -1,0 +1,5 @@
+# Core v4 exclusive phase attribution
+
+Diagnostic-only branch on 68b7570728d641e637d7eee09e3eaaff98a6b741. No default heuristic or mathematical semantics change. `--profile-core` enables nested exclusive steady-clock accounting, with parent phase restored on scope exit. Phase totals cover setup, propagation, analysis, backtrack, reduction, compaction, branching, insertion, proof, inprocessing, heuristic work, other, and finalization. Time in nested phases is never counted twice. Clock and instrumentation overhead are part of the observed diagnostic totals; profiling numbers do not establish release throughput.
+
+The native solver is given an internal time limit shorter than the outer process timeout solely to preserve stats on UNKNOWN. This separate diagnostic does not change the frozen-30 competitive time limit or qualify performance. All definitive results must independently certify. Compare baseline and optimized exact core on the same binary and same runner; time-budgeted runs can diverge in completed search length. Native deterministic fixture checks counters with profiling off/on.

@@ -1,0 +1,83 @@
+name: Core v4 phase attribution diagnostic
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - include/**
+      - tests/**
+      - tools/profile_core.py
+      - .github/workflows/core-profile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  certify-bcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/bva_check.py --satsolv build/satsolv --drat-trim /tmp/drat-trim-bin --bcp-v4 --cases 80 --output bcp-certification.json
+          python3 -c "import json; d=json.load(open('bcp-certification.json')); assert d['status']=='PASS' and d['certified_observations']==560"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bcp-certification
+          path: bcp-certification.json
+          if-no-files-found: warn
+  profile:
+    needs: certify-bcp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: or_randxor_k3_n520_m520.cnf
+            order: 0
+          - case: posixpath__joinrealpath_13.cnf
+            order: 1
+          - case: vmpc_28.shuffled-as.sat05-1957.cnf
+            order: 0
+          - case: clqcolor-08-06-07.shuffled-as.sat05-1257.cnf
+            order: 1
+    env:
+      CASE: ${{ matrix.case }}
+      ORDER: ${{ matrix.order }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+      - name: Freeze diagnostic case
+        run: |
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          case=next(x for x in full['instances'] if x['name']==os.environ['CASE'])
+          Path('profile-manifest.json').write_text(json.dumps({'count':1,'instances':[case]}))
+          PY
+      - run: python3 tools/fetch_benchmarks.py --manifest profile-manifest.json --dest benchmarks/cache
+      - name: Run exclusive phase timing arms
+        run: python3 tools/profile_core.py --manifest profile-manifest.json --root benchmarks/cache --binary build/satsolv --drat-trim /tmp/drat-trim-bin --order "$ORDER" --output profile-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-${{ matrix.case }}
+          path: profile-*.json
+          if-no-files-found: warn

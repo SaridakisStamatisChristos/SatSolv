@@ -1,0 +1,57 @@
+name: Core v9 formally verified LRAT audit
+on:
+  pull_request:
+    paths:
+      - tools/cake_lpr_audit.py
+      - .github/workflows/cake-lpr-audit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/tanyongkiam/cake_lpr.git /tmp/cake_lpr
+          git -C /tmp/cake_lpr checkout 033aad53d1733bd4b8ca41cf6f1b5fb5d84f8de2
+          (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
+          python3 tools/cake_lpr_audit.py --binary build/satsolv --cake /tmp/cake_lpr/cake_lpr --output cake-certification.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cake-certification
+          path: cake-certification.json
+          if-no-files-found: warn
+  competition:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/tanyongkiam/cake_lpr.git /tmp/cake_lpr
+          git -C /tmp/cake_lpr checkout 033aad53d1733bd4b8ca41cf6f1b5fb5d84f8de2
+          (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          full=json.load(open('benchmarks/competition_manifest.json'))
+          case=next(x for x in full['instances'] if x['name']=='tseitin_d3_n10000.cnf')
+          Path('cake-manifest.json').write_text(json.dumps({'count':1,'instances':[case]}))
+          PY
+          python3 tools/fetch_benchmarks.py --manifest cake-manifest.json --dest benchmarks/cache
+          python3 tools/cake_lpr_audit.py --binary build/satsolv --cake /tmp/cake_lpr/cake_lpr --cnf benchmarks/cache/competition/tseitin_d3_n10000.cnf --sha256 cf65cf5da8bf8da125d00f8c7588d54962a642b48680aa81886dfac6ecd29f47 --output cake-competition.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cake-competition
+          path: cake-competition.json
+          if-no-files-found: warn
