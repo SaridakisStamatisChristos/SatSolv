@@ -13,6 +13,7 @@ add_library(satsolv_core
     src/bva.cpp
     src/parity.cpp
     src/or_collapse.cpp
+    src/exact_one_parity.cpp
     src/strengthen.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
