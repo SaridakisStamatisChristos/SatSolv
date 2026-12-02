@@ -1,6 +1,7 @@
 #include "satsolv/solver.hpp"
 #include "satsolv/bva.hpp"
 #include "satsolv/parity.hpp"
+#include "satsolv/local_walk.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1229,6 +1230,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
 
     profile_switch(ProfilePhase::Other);
     SolveOutput output;
+    bool original_walk_model=false;
     if (root_unsat_) {
         log_empty();
         output.result = SolveResult::Unsat;
@@ -1245,6 +1247,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         } else {
             std::vector<int> learnt;
             learnt.reserve(64);
+            std::uint64_t walk_poll=0;
 
             while (true) {
                 if (timed_out()) {
@@ -1252,6 +1255,28 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
+                if(config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
+                   (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0)){
+                    const auto now=std::chrono::steady_clock::now();
+                    const double elapsed=std::chrono::duration<double>(now-start_time_).count();
+                    if(stats_.conflicts>=config_.walk_start_conflicts||
+                       (config_.time_limit_seconds>0&&elapsed>=0.75*config_.time_limit_seconds)){
+                        ProfileScope lane(*this,ProfilePhase::Heuristics);
+                        ++stats_.walk_attempts;
+                        const double slice=config_.time_limit_seconds>0?
+                            std::min(12.0,0.20*config_.time_limit_seconds):12.0;
+                        const auto deadline=now+std::chrono::duration<double>(slice);
+                        auto walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,
+                            [this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;});
+                        stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
+                        stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
+                        stats_.walk_fixed=walk.fixed;
+                        if(walk.found){
+                            stats_.walk_found=1;original_walk_model=true;
+                            output.result=SolveResult::Sat;output.model=std::move(walk.model);break;
+                        }
+                    }
+                }
                 if (!search_active_) maybe_activate_search();
 
                 conflict = propagate();
@@ -1340,10 +1365,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     }
 
     profile_switch(ProfilePhase::Finalization);
-    if (output.result == SolveResult::Sat && simplified.applied) extend_model(output.model, simplified.eliminations);
-    if (output.result == SolveResult::Sat && eliminated.applied) extend_model(output.model, eliminated.eliminations);
-    if (output.result == SolveResult::Sat && congruent.applied) restore_equivalent_model(output.model, congruent.representatives);
-    if (output.result == SolveResult::Sat && factored.applied) {
+    if (output.result == SolveResult::Sat && !original_walk_model && simplified.applied) extend_model(output.model, simplified.eliminations);
+    if (output.result == SolveResult::Sat && !original_walk_model && eliminated.applied) extend_model(output.model, eliminated.eliminations);
+    if (output.result == SolveResult::Sat && !original_walk_model && congruent.applied) restore_equivalent_model(output.model, congruent.representatives);
+    if (output.result == SolveResult::Sat && !original_walk_model && factored.applied) {
         // Extension variables are existential witnesses, not DIMACS inputs.
         // The full internal assignment satisfies the factored formula; its
         // original-variable projection must satisfy the caller's formula.

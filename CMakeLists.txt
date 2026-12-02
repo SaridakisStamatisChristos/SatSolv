@@ -15,6 +15,7 @@ add_library(satsolv_core
     src/or_collapse.cpp
     src/cardinality.cpp
     src/strengthen.cpp
+    src/local_walk.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
 target_compile_features(satsolv_core PUBLIC cxx_std_20)
@@ -129,6 +130,18 @@ if(BUILD_TESTING)
     endif()
   endif()
   add_test(NAME strengthen COMMAND satsolv_strengthen_tests)
+  add_executable(satsolv_local_walk_tests tests/test_local_walk.cpp)
+  target_link_libraries(satsolv_local_walk_tests PRIVATE satsolv_core)
+  if(MSVC)
+    target_compile_options(satsolv_local_walk_tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(satsolv_local_walk_tests PRIVATE -UNDEBUG)
+    if(SATSOLV_ENABLE_SANITIZERS)
+      target_compile_options(satsolv_local_walk_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(satsolv_local_walk_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+  endif()
+  add_test(NAME local_walk COMMAND satsolv_local_walk_tests)
 endif()
 
 install(TARGETS satsolv RUNTIME DESTINATION bin)
