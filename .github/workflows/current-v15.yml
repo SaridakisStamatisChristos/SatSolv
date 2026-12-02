@@ -106,3 +106,5 @@ jobs:
           path: sparse-hall-summary.json
           if-no-files-found: warn
       - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['successor_gate'], 'v16 gain/retention gate failed; preserve v15'"
+
+# Requalification trigger: unchanged acceptance criteria.
