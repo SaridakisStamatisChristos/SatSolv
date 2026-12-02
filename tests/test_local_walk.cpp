@@ -1,4 +1,5 @@
 #include "satsolv/local_walk.hpp"
+#include "satsolv/reduced_walk.hpp"
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -26,7 +27,57 @@ bool truth(const Formula& f){
     }
     return false;
 }
+void reduced_tests(){
+    using satsolv::walk_reduced_model;
+    const auto never=[](){return false;};
+    const Formula f{5,{{1,2},{-1,3},{-2,4},{-3,5},{-4,-5}}};
+    const auto a=walk_reduced_model(f,nullptr,{},17,100000,100000,never);
+    assert(a.found&&verify(f,a.model)&&a.eliminated>0);
+    const Formula eq{4,{{1,2},{-1,-2},{-2,3},{2,-3},{3,4},{-3,-4}}};
+    auto q=satsolv::simplify_congruence(eq,100000,[](const std::vector<int>&){},never);
+    assert(q.applied&&q.equivalences>0);
+    auto b=walk_reduced_model(eq,&q,{},17,100000,100000,never);
+    assert(b.found&&verify(eq,b.model));
+    // Deliberately inconsistent quotient: no trust is placed in its
+    // satisfaction claim. All-false restored assignment cannot satisfy f.
+    const Formula positive{2,{{1},{2}}};
+    satsolv::CongruenceResult fake;
+    fake.applied=true;fake.formula=Formula{2,{{-1}}};fake.representatives={0,1,1};
+    auto x=walk_reduced_model(positive,&fake,{},17,100000,100000,never);
+    assert(!x.found&&x.model.empty()&&x.rejected);
+    auto invalid=fake;invalid.representatives[1]=0;
+    assert(!walk_reduced_model(positive,&invalid,{},17,100000,100000,never).found);
+    for(auto cap:{0ULL,1ULL,16ULL,128ULL}){
+        auto y=walk_reduced_model(f,nullptr,{},17,cap,cap,never);
+        assert(y.elimination_work<=cap&&y.walk_work<=cap);
+        if(y.found)assert(verify(f,y.model));else assert(y.model.empty());
+    }
+    assert(!walk_reduced_model(f,nullptr,{},17,100000,100000,[]{return true;}).found);
+    const Formula bad{2,{{1,2},{1,-2},{-1,2},{-1,-2}}};
+    assert(!walk_reduced_model(bad,nullptr,{},17,100000,100000,never).found);
+    std::mt19937 rng(18018);unsigned sats=0,models=0;
+    for(unsigned i=0;i<800;++i){
+        Formula f2;f2.variables=1+static_cast<int>(rng()%8U);
+        for(unsigned j=0,m=rng()%25U;j<m;++j){
+            std::vector<int> c;
+            for(unsigned k=0,n=1+rng()%5U;k<n;++k){
+                const int v=1+static_cast<int>(rng()%static_cast<unsigned>(f2.variables));
+                c.push_back(rng()%2U?v:-v);
+            }
+            f2.clauses.push_back(std::move(c));
+        }
+        bool sat=truth(f2);sats+=sat;
+        auto q2=satsolv::simplify_congruence(f2,10000,[](const std::vector<int>&){},never);
+        auto u=walk_reduced_model(f2,&q2,{},i,16000,16000,never);
+        auto v=walk_reduced_model(f2,&q2,{},i,16000,16000,never);
+        assert(u.elimination_work<=16000&&u.walk_work<=16000&&u.found==v.found&&u.model==v.model);
+        if(u.found){assert(sat&&verify(f2,u.model));++models;}else assert(u.model.empty());
+    }
+    assert(models>0&&models<=sats);
+    std::cout<<"PASS reduced_walk 800 exhaustive-truth comparisons; SAT "<<sats<<"; found "<<models<<"; zero false models\n";
+}
 int main(){
+    reduced_tests();
     const auto never=[](){return false;};
     const Formula chain{4,{{1,1},{-1,2},{-2,3},{-3,4},{-4,4}}};
     const auto a=walk_model(chain,{},1,10000,never);

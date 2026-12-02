@@ -2,6 +2,7 @@
 #include "satsolv/bva.hpp"
 #include "satsolv/parity.hpp"
 #include "satsolv/local_walk.hpp"
+#include "satsolv/reduced_walk.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -1274,6 +1275,39 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         if(walk.found){
                             stats_.walk_found=1;original_walk_model=true;
                             output.result=SolveResult::Sat;output.model=std::move(walk.model);break;
+                        }
+                        // Preserve the complete v17 lane, then diversify on a
+                        // smaller, existentially equivalent private formula.
+                        // BVA may change the original variable space, so do
+                        // not reuse that quotient; the rescue works on input.
+                        if(config_.reduced_walk&&config_.reduced_walk_budget&&
+                           config_.reduced_walk_eliminate_budget&&!timed_out()){
+                            const auto second_now=std::chrono::steady_clock::now();
+                            double second_slice=6.0;
+                            if(config_.time_limit_seconds>0){
+                                const double remaining=config_.time_limit_seconds-
+                                    std::chrono::duration<double>(second_now-start_time_).count();
+                                second_slice=std::min({second_slice,0.10*config_.time_limit_seconds,remaining-0.25});
+                            }
+                            if(second_slice>0){
+                                ++stats_.reduced_walk_attempts;
+                                const auto second_deadline=second_now+std::chrono::duration<double>(second_slice);
+                                const CongruenceResult* quotient=!factored.applied&&congruent.applied?&congruent:nullptr;
+                                auto rescue=walk_reduced_model(formula,quotient,saved_phase_,config_.seed,
+                                    config_.reduced_walk_eliminate_budget,config_.reduced_walk_budget,
+                                    [this,second_deadline](){return timed_out()||std::chrono::steady_clock::now()>=second_deadline;});
+                                stats_.reduced_walk_work=rescue.walk_work;
+                                stats_.reduced_walk_elimination_work=rescue.elimination_work;
+                                stats_.reduced_walk_eliminated=rescue.eliminated;
+                                stats_.reduced_walk_clauses=rescue.reduced_clauses;
+                                stats_.reduced_walk_flips=rescue.flips;
+                                stats_.reduced_walk_validation_work=rescue.validation_work;
+                                stats_.reduced_walk_rejected=rescue.rejected?1U:0U;
+                                if(rescue.found){
+                                    stats_.reduced_walk_found=1;original_walk_model=true;
+                                    output.result=SolveResult::Sat;output.model=std::move(rescue.model);break;
+                                }
+                            }
                         }
                     }
                 }

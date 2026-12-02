@@ -45,6 +45,9 @@ void usage(std::ostream& os) {
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
           "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
+          "  --experimental-reduced-walk private eliminated-core SAT rescue after local walk\n"
+          "  --reduced-walk-budget <n> secondary walk work cap\n"
+          "  --reduced-walk-eliminate-budget <n> private elimination work cap\n"
           "  --walk-budget <n> maximum local-walk work (default: 250000000)\n"
           "  --walk-start-conflicts <n> first conflict trigger (default: 1000000)\n"
           "  --experimental-reason-bump bounded reason-side variable activity\n"
@@ -173,6 +176,15 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"reduced_walk_attempts\": " << s.reduced_walk_attempts << ",\n"
+        << "  \"reduced_walk_work\": " << s.reduced_walk_work << ",\n"
+        << "  \"reduced_walk_elimination_work\": " << s.reduced_walk_elimination_work << ",\n"
+        << "  \"reduced_walk_eliminated\": " << s.reduced_walk_eliminated << ",\n"
+        << "  \"reduced_walk_clauses\": " << s.reduced_walk_clauses << ",\n"
+        << "  \"reduced_walk_flips\": " << s.reduced_walk_flips << ",\n"
+        << "  \"reduced_walk_validation_work\": " << s.reduced_walk_validation_work << ",\n"
+        << "  \"reduced_walk_found\": " << s.reduced_walk_found << ",\n"
+        << "  \"reduced_walk_rejected\": " << s.reduced_walk_rejected << ",\n"
         << "  \"walk_attempts\": " << s.walk_attempts << ",\n"
         << "  \"walk_work\": " << s.walk_work << ",\n"
         << "  \"walk_flips\": " << s.walk_flips << ",\n"
@@ -240,7 +252,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--reduced-walk-budget" || arg == "--reduced-walk-eliminate-budget" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -249,6 +261,8 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--reduced-walk-budget") config.reduced_walk_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--reduced-walk-eliminate-budget") config.reduced_walk_eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-start-conflicts") config.walk_start_conflicts = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--deep-minimize-budget") config.deep_minimize_budget = integer_option<std::uint64_t>(value, arg);
@@ -271,6 +285,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-reduced-walk") { config.local_walk = true; config.reduced_walk = true; continue; }
             if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
             if (arg == "--experimental-reason-bump") { config.reason_bump = true; continue; }
