@@ -72,6 +72,7 @@ def main():
     ap.add_argument('--minimum-solves', type=int, default=10)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--require-paired-gate', action='store_true')
+    ap.add_argument('--reference-only', action='store_true', help='current solver vs external Kissat, no historical arm')
     a = ap.parse_args()
     if any(not math.isfinite(x) or x <= 0 for x in (a.time_limit, a.verification_time_limit, a.memory_gib)):
         raise SystemExit('budgets must be finite and positive')
@@ -84,7 +85,10 @@ def main():
         raise SystemExit('incomplete or duplicate input set')
     arms = config['arms']
     names = [arm['name'] for arm in arms]
-    if len(set(names)) != len(names) or not {'candidate', 'control'} <= set(names): raise SystemExit('invalid arm set')
+    if a.reference_only:
+        if names != ['candidate', 'kissat'] or [arm['kind'] for arm in arms] != ['satsolv', 'kissat'] or a.require_paired_gate:
+            raise SystemExit('reference-only requires candidate and Kissat, not a paired gate')
+    elif len(set(names)) != len(names) or not {'candidate', 'control'} <= set(names): raise SystemExit('invalid arm set')
     for arm in arms:
         if arm['kind'] not in ('satsolv', 'kissat') or not arm.get('source_commit'):
             raise SystemExit('missing engine kind/source pin')
@@ -158,6 +162,15 @@ def main():
                 save()
                 print(item['name'], arm['name'], result, round(record['elapsed'], 3), 'verified', verified, 'within_budget', record['within_solver_budget'], flush=True)
                 if failure: raise SystemExit('certification failed: '+failure)
+    if a.reference_only:
+        document['summary'] = {}
+        for name in names:
+            obs = [row['solvers'][name] for row in document['rows']]
+            eligible = [r for r in obs if r['verified'] and not r['timed_out'] and r['elapsed'] <= a.time_limit]
+            document['summary'][name] = {'solved': len(eligible), 'par2': (sum(r['elapsed'] for r in eligible) + 2*a.time_limit*(len(obs)-len(eligible)))/len(obs)}
+        save()
+        print(json.dumps(document['summary'], indent=2))
+        return
     document.update(summarize(document['rows'], names, a.time_limit, a.minimum_solves))
     save()
     print(json.dumps({k: document[k] for k in ('summary', 'lost_control_solves', 'gained_control_solves', 'paired_numerical_gate', 'strict_kissat_numerical_superiority')}, indent=2))
