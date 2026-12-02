@@ -67,6 +67,9 @@ struct SolverConfig {
     bool parity_cardinality = false;
     bool parity_sparse_hall = false;
     bool deep_minimize = false;
+    bool local_walk = false;
+    std::uint64_t walk_budget = 250000000;
+    std::uint64_t walk_start_conflicts = 1000000;
     std::uint64_t deep_minimize_budget = 2048;
     std::uint64_t parity_budget = 100000000;
     std::uint64_t bva_budget = 2000000;
@@ -122,6 +125,7 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
+    std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
     std::uint64_t target_captures = 0;
     std::uint64_t target_phase_writes = 0;
     std::uint64_t target_decisions = 0;

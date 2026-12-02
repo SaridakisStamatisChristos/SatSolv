@@ -44,6 +44,9 @@ void usage(std::ostream& os) {
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
+          "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
+          "  --walk-budget <n> maximum local-walk work (default: 250000000)\n"
+          "  --walk-start-conflicts <n> first conflict trigger (default: 1000000)\n"
           "  --experimental-reason-bump bounded reason-side variable activity\n"
           "  --experimental-recent-use one-round conflict-use clause protection\n"
           "  --experimental-short-ssr bounded structure-preserving resolution\n"
@@ -170,6 +173,13 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"walk_attempts\": " << s.walk_attempts << ",\n"
+        << "  \"walk_work\": " << s.walk_work << ",\n"
+        << "  \"walk_flips\": " << s.walk_flips << ",\n"
+        << "  \"walk_initial_unsat\": " << s.walk_initial_unsat << ",\n"
+        << "  \"walk_best_unsat\": " << s.walk_best_unsat << ",\n"
+        << "  \"walk_fixed\": " << s.walk_fixed << ",\n"
+        << "  \"walk_found\": " << s.walk_found << ",\n"
         << "  \"target_captures\": " << s.target_captures << ",\n"
         << "  \"target_phase_writes\": " << s.target_phase_writes << ",\n"
         << "  \"target_decisions\": " << s.target_decisions << ",\n"
@@ -230,7 +240,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -239,6 +249,8 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--walk-start-conflicts") config.walk_start_conflicts = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--deep-minimize-budget") config.deep_minimize_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--parity-budget") config.parity_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-budget") config.bva_budget = integer_option<std::uint64_t>(value, arg);
@@ -259,6 +271,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
             if (arg == "--experimental-reason-bump") { config.reason_bump = true; continue; }
             if (arg == "--experimental-recent-use") { config.recent_use = true; continue; }
