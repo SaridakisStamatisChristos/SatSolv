@@ -1057,6 +1057,11 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         if(reduced.refuted){reduced.work+=parity.work;parity=std::move(reduced);}
         else{parity.work+=reduced.work;parity.collapsed_pairs=reduced.collapsed_pairs;parity.collapsed_clauses=reduced.collapsed_clauses;}
     }
+    if(!parity.refuted&&config_.parity_cardinality&&config_.parity_lrat_output&&parity.work<config_.parity_budget&&!timed_out()){
+        auto count=refute_cardinality(formula,config_.parity_budget-parity.work,[this](){return timed_out();});
+        if(count.refuted){count.work+=parity.work;count.collapsed_pairs=parity.collapsed_pairs;count.collapsed_clauses=parity.collapsed_clauses;parity=std::move(count);}
+        else{parity.work+=count.work;parity.cardinality_rows=count.cardinality_rows;parity.cardinality_columns=count.cardinality_columns;parity.cardinality_kind=count.cardinality_kind;}
+    }
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
         proof_.clear();proof_enabled_=false;reset(formula.variables);
@@ -1064,6 +1069,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_collapsed_pairs=parity.collapsed_pairs;stats_.parity_collapsed_clauses=parity.collapsed_clauses;stats_.parity_extensions=parity.extensions;
         stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();stats_.parity_pruned_records=parity.pruned_records;
+        stats_.cardinality_rows=parity.cardinality_rows;stats_.cardinality_columns=parity.cardinality_columns;stats_.cardinality_kind=parity.cardinality_kind;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path&&config_.parity_lrat_output){
             stats_.proof_bytes=write_parity_lrat(parity,formula.clauses.size(),*proof_path);
@@ -1106,7 +1112,8 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (config_.profile_core) profile_last_ = start_time_;
     stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
     stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_collapsed_pairs=parity.collapsed_pairs;stats_.parity_collapsed_clauses=parity.collapsed_clauses;
-    stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
+    stats_.cardinality_rows=parity.cardinality_rows;stats_.cardinality_columns=parity.cardinality_columns;stats_.cardinality_kind=parity.cardinality_kind;
+        stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
     stats_.parity_abort_reason=parity.abort_reason;
     stats_.bva_work = factored.work;
     stats_.bva_variables_added = factored.variables_added;

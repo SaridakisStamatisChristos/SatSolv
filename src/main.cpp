@@ -62,6 +62,7 @@ void usage(std::ostream& os) {
           "  --experimental-parity-sliced exact antecedent closure and proof-liveness schedule\n"
           "  --experimental-parity-lrat algebraic LRAT proof, ordinary CDCL falls back to DRAT\n"
           "  --experimental-parity-or-collapse exact paired-variable collapse with explicit LRAT prefix\n"
+          "  --experimental-parity-cardinality certified Hall and clique-coloring refutations\n"
           "  --experimental-deep-minimize bounded recursive reason-DAG minimization\n"
           "  --deep-minimize-budget <n> reason-literal visits per conflict\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
@@ -131,6 +132,9 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"parity_work\": " << s.parity_work << ",\n"
         << "  \"parity_collapsed_pairs\": " << s.parity_collapsed_pairs << ",\n"
         << "  \"parity_collapsed_clauses\": " << s.parity_collapsed_clauses << ",\n"
+        << "  \"cardinality_rows\": " << s.cardinality_rows << ",\n"
+        << "  \"cardinality_columns\": " << s.cardinality_columns << ",\n"
+        << "  \"cardinality_kind\": " << s.cardinality_kind << ",\n"
         << "  \"parity_equations\": " << s.parity_equations << ",\n"
         << "  \"parity_dependency_rows\": " << s.parity_dependency_rows << ",\n"
         << "  \"parity_extensions\": " << s.parity_extensions << ",\n"
@@ -266,6 +270,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
             if (arg == "--experimental-deep-minimize") { config.deep_minimize = true; continue; }
+            if (arg == "--experimental-parity-cardinality") { config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-or-collapse") { config.parity_or_collapse = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-lrat") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; config.parity_lrat_output = true; continue; }
             if (arg == "--experimental-parity-sliced") { config.parity_refutation = true; config.parity_compact = true; config.parity_locality = true; config.parity_sliced = true; continue; }
