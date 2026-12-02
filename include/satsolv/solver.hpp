@@ -53,6 +53,9 @@ struct SolverConfig {
     bool implication_strengthen = false;
     bool strengthen_keep_activity = false;
     bool root_probe = false;
+    bool split_probe = false;
+    std::uint64_t split_probe_budget = 2000000;
+    std::uint64_t split_probe_start = 200000;
     bool experimental_bva = false;
     bool bva_multicenter = false;
     bool fast_core = false;
@@ -150,6 +153,7 @@ struct SolverStats {
     std::uint64_t parity_collapsed_pairs=0, parity_collapsed_clauses=0;
     std::uint64_t cardinality_rows=0, cardinality_columns=0, cardinality_kind=0;
     std::uint64_t parity_attempted_records=0, parity_attempted_literals=0, parity_abort_reason=0, parity_deletions=0, parity_pruned_records=0;
+    std::uint64_t split_probe_rounds=0, split_probe_work=0, split_probe_pairs=0, split_probe_units=0, split_probe_binaries=0;
     std::uint64_t probe_units = 0;
     std::uint64_t probe_binaries = 0;
     std::array<std::uint64_t, 16> birth_lbd_histogram{};
@@ -294,6 +298,7 @@ private:
     template<bool Vivifying, bool Fast = false, bool Cached = false> int propagate_impl();
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
+    int split_probe_database(std::uint64_t budget);
     void cancel_until(int level);
     int pick_branch_lit();
     void bump_variable(int variable);

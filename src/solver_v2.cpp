@@ -448,6 +448,108 @@ int Solver::probe_database(std::uint64_t budget) {
     return timed_out() ? -2 : -1;
 }
 
+// Root-level two-sided probing. Each recorded consequence has a concrete
+// propagation witness under one assumption. Common consequences require
+// two RUP conditional binaries before the RUP unit (case split).
+int Solver::split_probe_database(std::uint64_t budget) {
+    ProfileScope profile(*this, ProfilePhase::Inprocessing);
+    if(decision_level()!=0)throw std::logic_error("split probe requires root");
+    if(!budget||nvars_>200000||clauses_.size()>1000000||timed_out())
+        return timed_out()?-2:-1;
+    int conflict=propagate();
+    if(conflict!=-1)return conflict;
+    ++stats_.split_probe_rounds;
+    const auto work_before=stats_.probe_work;
+    struct Account {
+        SolverStats& stats; std::uint64_t before;
+        ~Account(){stats.split_probe_work+=stats.probe_work-before;}
+    } account{stats_,work_before};
+    probe_left_=budget;
+    auto charge=[&](){
+        if(!probe_left_)return false;
+        --probe_left_;++stats_.probe_work;
+        return (stats_.probe_work&1023U)!=0U||!timed_out();
+    };
+    // Rank by current activity using the existing heap; inspect at most
+    // 256 candidates per pass, and restore every popped eligible entry.
+    std::vector<int> candidates;
+    while(!order_heap_.empty()&&candidates.size()<256&&charge()){
+        const int v=order_heap_.pop();
+        if(assigns_[static_cast<std::size_t>(v)]<0&&decision_enabled_[static_cast<std::size_t>(v)])
+            candidates.push_back(v);
+    }
+    for(int v:candidates)order_heap_.update(v,config_.fast_core);
+    const auto root_phases=saved_phase_;
+    std::vector<std::int8_t> positive(static_cast<std::size_t>(nvars_)+1,-1);
+    std::vector<int> marked, common;
+    auto unit=[&](int lit)->int{
+        if(value_lit(lit)==1)return -1;
+        log_clause({lit});
+        const int cid=add_clause({lit},true,1);
+        ++stats_.learnt_clauses;++stats_.birth_lbd_histogram[1];++stats_.split_probe_units;
+        if(!enqueue(lit,cid))return cid;
+        return propagate();
+    };
+    for(int v:candidates){
+        if(!probe_left_||timed_out())break;
+        if(assigns_[static_cast<std::size_t>(v)]>=0)continue;
+        marked.clear();common.clear();
+        bool complete=true;int failed=0;
+        for(int sign:{1,-1}){
+            const int assumption=sign*v;
+            const auto root=trail_.size();
+            trail_lim_.push_back(root);
+            if(!enqueue(assumption,-1))throw std::logic_error("split assumption conflict");
+            probing_=true;
+            const int result=propagate_budgeted();
+            probing_=false;
+            if(result>=0)failed=assumption;
+            else if(result!=-1)complete=false;
+            else{
+                // A fixed bounded prefix per branch limits workspace and
+                // proof growth; no inference is made from absent literals.
+                for(std::size_t i=root+1;i<trail_.size();++i){
+                    if(!charge()){complete=false;break;}
+                    const int l=trail_[i];const auto x=static_cast<std::size_t>(var(l));
+                    if(sign>0){
+                        if(marked.size()>=4096)break;
+                        positive[x]=static_cast<std::int8_t>(l>0);marked.push_back(l);
+                    }else if(positive[x]==static_cast<std::int8_t>(l>0)&&common.size()<32){
+                        common.push_back(l);
+                    }
+                }
+            }
+            for(std::size_t i=root;i<trail_.size();++i){
+                const auto x=static_cast<std::size_t>(var(trail_[i]));
+                saved_phase_[x]=root_phases[x];
+            }
+            cancel_until(0);
+            if(failed||!complete)break;
+        }
+        for(int l:marked)positive[static_cast<std::size_t>(var(l))]=-1;
+        if(failed){
+            conflict=unit(-failed);
+            if(conflict!=-1)return conflict;
+        }else if(complete){
+            ++stats_.split_probe_pairs;
+            for(int l:common){
+                if(!charge()||timed_out())break;
+                if(value_lit(l)==1)continue;
+                // Both assumption branches were checked on the current
+                // database. Adding clauses cannot invalidate the RUP traces.
+                // Keep both binaries live; ordinary reduction retains them.
+                log_clause({-v,l});add_clause({-v,l},true,2);
+                log_clause({v,l});add_clause({v,l},true,2);
+                stats_.learnt_clauses+=2;stats_.birth_lbd_histogram[2]+=2;
+                stats_.split_probe_binaries+=2;
+                conflict=unit(l);
+                if(conflict!=-1)return conflict;
+            }
+        }
+    }
+    return timed_out()?-2:-1;
+}
+
 int Solver::vivify_database(std::uint64_t budget) {
     ProfileScope profile(*this, ProfilePhase::Inprocessing);
     if (decision_level() != 0) throw std::logic_error("vivification requires root level");
@@ -1238,6 +1340,8 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         int conflict = propagate();
         if (conflict == -1 && config_.root_probe && config_.probe_start == 0)
             conflict = probe_database(config_.probe_budget);
+        if(conflict==-1&&config_.split_probe&&config_.split_probe_start==0&&config_.split_probe_budget)
+            conflict=split_probe_database(config_.split_probe_budget);
         if (conflict == -1 && config_.watched_vivify) conflict = vivify_database(config_.vivify_budget);
         if (conflict == -2) {
             output.result = SolveResult::Unknown;
@@ -1248,6 +1352,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             std::vector<int> learnt;
             learnt.reserve(64);
             std::uint64_t walk_poll=0;
+            std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
 
             while (true) {
                 if (timed_out()) {
@@ -1326,6 +1431,14 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         ++restart_index_;
                         conflicts_since_restart_ = 0;
                         next_restart_ = static_cast<std::uint64_t>(config_.restart_base) * luby(restart_index_);
+                        if(config_.split_probe&&config_.split_probe_budget&&stats_.conflicts>=next_split&&stats_.split_probe_rounds<4){
+                            const auto max=std::numeric_limits<std::uint64_t>::max();
+                            const auto step=std::max<std::uint64_t>(1,next_split);
+                            next_split=step>max-stats_.conflicts?max:stats_.conflicts+step;
+                            conflict=split_probe_database(config_.split_probe_budget);
+                            if(conflict==-2){output.result=SolveResult::Unknown;break;}
+                            if(conflict>=0){log_empty();output.result=SolveResult::Unsat;break;}
+                        }
                         if (config_.root_probe && stats_.conflicts >= next_probe_) {
                             const auto limit = std::numeric_limits<std::uint64_t>::max();
                             const auto increment = std::max<std::uint64_t>(1, next_probe_);
