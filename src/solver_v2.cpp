@@ -1614,8 +1614,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         // Reserve enough for independent original model checking
                         // and reconstruction; failure stays a heuristic failure.
                         if(walk_input==&reduced)lane_budget-=lane_budget/4;
-                        auto walk=walk_model(*walk_input,saved_phase_,repeated?seed_hash(config_.seed+stats_.walk_attempts-1):config_.seed,lane_budget,stop,
-                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback||repeated,config_.walk_pair_moves,false,256,config_.walk_progressive,config_.walk_repair,config_.walk_probabilistic});
+                        const double usable_slice=walk_input==&reduced?0.9*slice:slice;
+                        const auto search_deadline=now+std::chrono::duration<double>(config_.walk_repair?0.75*usable_slice:usable_slice);
+                        const auto repair_deadline=now+std::chrono::duration<double>(usable_slice);
+                        const auto search_stop=[this,search_deadline](){return timed_out()||std::chrono::steady_clock::now()>=search_deadline;};
+                        const auto repair_stop=[this,repair_deadline](){return timed_out()||std::chrono::steady_clock::now()>=repair_deadline;};
+                        auto walk=walk_model(*walk_input,saved_phase_,repeated?seed_hash(config_.seed+stats_.walk_attempts-1):config_.seed,lane_budget,search_stop,
+                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback||repeated,config_.walk_pair_moves,false,256,config_.walk_progressive,config_.walk_repair,config_.walk_probabilistic},repair_stop);
                         if(walk.found&&walk_input==&reduced){
                             auto left=round_budget-snapshot_work-walk.work;const auto before=left;
                             if(!reconstruct_walk(walk.model,left,stop)){walk.found=false;walk.model.clear();++stats_.walk_rejected_models;}

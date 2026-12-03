@@ -108,7 +108,7 @@ LocalWalkResult repair_model(const Formula& f,const std::vector<std::int8_t>& hi
     try{
         Repair r{f,hint,budget,interrupted,out,{},{},{},0};
         r.take(hint.size());
-        for(Id v=1;v<hint.size();++v)if(hint[v]!=0&&hint[v]!=1)return out;
+        for(Id v=1;v<hint.size();++v)if(hint[v]!=0&&hint[v]!=1){out.repair_work=out.work;return out;}
         r.run();
     }catch(const Stop&){}
     out.repair_work=out.work;return out;

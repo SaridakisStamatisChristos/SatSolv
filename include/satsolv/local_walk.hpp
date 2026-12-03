@@ -28,5 +28,6 @@ LocalWalkResult repair_model(const Formula&,const std::vector<std::int8_t>&,
 // SAT-only lane: original-CNF model or no claim. No CDCL state is mutated.
 LocalWalkResult walk_model(const Formula& formula,const std::vector<std::int8_t>& phase,
                            std::uint64_t seed,std::uint64_t budget,
-                           const std::function<bool()>& interrupted,LocalWalkOptions options={});
+                           const std::function<bool()>& interrupted,LocalWalkOptions options={},
+                           const std::function<bool()>& repair_interrupted={});
 }

@@ -372,15 +372,17 @@ public:
 }
 LocalWalkResult walk_model(const Formula& formula,const std::vector<std::int8_t>& phase,
                            std::uint64_t seed,std::uint64_t budget,
-                           const std::function<bool()>& interrupted,LocalWalkOptions options){
+                           const std::function<bool()>& interrupted,LocalWalkOptions options,
+                           const std::function<bool()>& repair_interrupted){
     LocalWalkResult out;
     if(!budget||formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000||interrupted())return out;
     const auto walk_budget=options.repair?budget-budget/4:budget;
     Work work{out,walk_budget,interrupted};
     try{Walker(formula,phase,work,seed,options).run();}
     catch(const Stop&){out.found=false;out.model.clear();}
-    if(options.repair&&!out.found&&!out.best_phase.empty()&&out.work<budget&&!interrupted()){
-        auto repair=repair_model(formula,out.best_phase,budget-out.work,interrupted);
+    const auto& repair_stop=repair_interrupted?repair_interrupted:interrupted;
+    if(options.repair&&!out.found&&!out.best_phase.empty()&&out.work<budget&&!repair_stop()){
+        auto repair=repair_model(formula,out.best_phase,budget-out.work,repair_stop);
         out.work+=repair.work;out.repair_work=repair.work;out.repair_attempts=repair.repair_attempts;
         out.repair_found=repair.repair_found;out.repair_variables=repair.repair_variables;
         if(repair.found){out.found=true;out.best_unsat=0;out.model=std::move(repair.model);}
