@@ -1438,13 +1438,32 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                             std::min(12.0,0.20*config_.time_limit_seconds):12.0;
                         const auto deadline=now+std::chrono::duration<double>(slice);
                         auto walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,
-                            [this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;});
+                            [this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;},
+                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback,config_.walk_pair_moves,false,256});
+                        stats_.walk_pair_attempts=walk.pair_attempts;stats_.walk_pair_moves=walk.pair_moves;
+                        stats_.walk_hint_unsat=walk.hint_unsat;
                         stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                         stats_.walk_fixed=walk.fixed;
                         if(walk.found){
                             stats_.walk_found=1;original_walk_model=true;
                             output.result=SolveResult::Sat;output.model=std::move(walk.model);break;
+                        }
+                        // A failed rescue can supply only heuristic polarities,
+                        // never trail assignments, reasons, clauses or models.
+                        // Restrict feedback to enabled, unassigned original
+                        // coordinates; do not overwrite extension variables.
+                        if(config_.walk_feedback&&!timed_out()&&walk.hint_unsat<walk.initial_unsat&&
+                           walk.best_phase.size()==static_cast<std::size_t>(formula.variables)+1){
+                            for(int v=1;v<=formula.variables&&v<=nvars_;++v){
+                                const auto idx=static_cast<std::size_t>(v);
+                                if(assigns_[idx]>=0||!decision_enabled_[idx])continue;
+                                const auto hint=walk.best_phase[idx];
+                                if(hint!=0&&hint!=1)continue;
+                                saved_phase_[idx]=hint;
+                                if(config_.target_phases&&search_active_)target_phase_[idx]=hint;
+                                ++stats_.walk_feedback_writes;
+                            }
                         }
                     }
                 }

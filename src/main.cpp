@@ -45,6 +45,9 @@ void usage(std::ostream& os) {
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
           "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
+          "  --experimental-walk-cache exact incremental weighted make-break scoring\n"
+          "  --experimental-walk-feedback best failed rescue phases as CDCL hints\n"
+          "  --experimental-walk-pairs bounded improving two-variable plateau moves\n"
           "  --walk-budget <n> maximum local-walk work (default: 250000000)\n"
           "  --walk-start-conflicts <n> first conflict trigger (default: 1000000)\n"
           "  --experimental-reason-bump bounded reason-side variable activity\n"
@@ -180,6 +183,10 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"walk_pair_attempts\": " << s.walk_pair_attempts << ",\n"
+        << "  \"walk_pair_moves\": " << s.walk_pair_moves << ",\n"
+        << "  \"walk_feedback_writes\": " << s.walk_feedback_writes << ",\n"
+        << "  \"walk_hint_unsat\": " << s.walk_hint_unsat << ",\n"
         << "  \"walk_attempts\": " << s.walk_attempts << ",\n"
         << "  \"walk_work\": " << s.walk_work << ",\n"
         << "  \"walk_flips\": " << s.walk_flips << ",\n"
@@ -292,6 +299,9 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-walk-cache") { config.local_walk = true; config.walk_cached_scores = true; continue; }
+            if (arg == "--experimental-walk-feedback") { config.local_walk = true; config.walk_feedback = true; continue; }
+            if (arg == "--experimental-walk-pairs") { config.local_walk = true; config.walk_pair_moves = true; continue; }
             if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
             if (arg == "--experimental-reason-bump") { config.reason_bump = true; continue; }
