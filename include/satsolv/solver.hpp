@@ -41,6 +41,11 @@ struct SolverConfig {
     bool telemetry = false;
     bool profile_core = false;
     bool congruence = true;
+    bool clausal_sweep=false;
+    bool learned_factor=false, coordinated_probe=false;
+    std::uint64_t learned_factor_budget=1000000, learned_factor_start=100000;
+    std::uint64_t coordinated_probe_budget=2000000;
+    std::uint64_t sweep_budget=3000000;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
     bool dynamic_lbd = false;
@@ -70,7 +75,14 @@ struct SolverConfig {
     bool parity_cardinality = false;
     bool parity_sparse_hall = false;
     bool deep_minimize = false;
+    bool reach_minimize = false;
+    bool quotient_reach = false;
+    std::uint64_t reach_minimize_start = 500000;
+    std::uint64_t reach_minimize_budget = 96;
     bool local_walk = false;
+    bool walk_cached_scores=false, walk_feedback=false, walk_pair_moves=false, walk_progressive=false;
+    bool walk_tick_trigger=false;
+    std::uint64_t walk_start_ticks=200000000;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;
     std::uint64_t deep_minimize_budget = 2048;
@@ -108,6 +120,9 @@ struct SolverStats {
     std::uint64_t congruence_and_gates = 0;
     std::uint64_t congruence_work = 0;
     std::uint64_t congruence_rounds = 0;
+    std::uint64_t learned_factor_work=0, learned_factor_rounds=0, learned_factor_extensions=0, learned_factor_removed=0;
+    std::uint64_t coordinated_probe_rounds=0, coordinated_probe_work=0;
+    std::uint64_t sweep_work=0, sweep_samples=0, sweep_attempts=0, sweep_equivalences=0;
     std::uint64_t watch_visits = 0;
     std::uint64_t blocker_hits = 0;
     std::uint64_t descriptor_scans = 0;
@@ -128,6 +143,9 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
+    std::uint64_t walk_activation_rounds=0, walk_activated_clauses=0;
+    std::uint64_t walk_search_ticks=0, walk_trigger_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
+    std::uint64_t walk_pair_attempts=0, walk_pair_moves=0, walk_feedback_writes=0, walk_hint_unsat=0;
     std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
     std::uint64_t target_captures = 0;
     std::uint64_t target_phase_writes = 0;
@@ -148,6 +166,8 @@ struct SolverStats {
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
     std::uint64_t parity_work=0, parity_equations=0, parity_dependency_rows=0, parity_extensions=0, parity_refuted=0, parity_proof_clauses=0;
+    std::uint64_t quotient_reach_removed_variables=0, quotient_reach_enabled=0;
+    std::uint64_t reach_minimize_attempts=0, reach_minimize_work=0, reach_minimize_removed=0;
     std::uint64_t deep_minimize_work=0, deep_minimize_attempts=0, deep_minimize_removed=0;
     bool proof_is_lrat=false;
     std::uint64_t parity_collapsed_pairs=0, parity_collapsed_clauses=0;
@@ -245,6 +265,12 @@ private:
     std::vector<std::uint64_t> literal_marks_;
     std::uint64_t literal_epoch_ = 0;
     std::vector<int> minimize_scratch_;
+    std::vector<int> reach_queue_;
+    std::vector<std::uint64_t> reach_marks_;
+    std::uint64_t reach_epoch_=0;
+    bool reach_redundant(int lit,std::uint64_t& budget);
+    bool reach_policy_enabled() const noexcept;
+    void configure_quotient_reach();
     std::vector<int> deep_stack_;
     std::vector<std::uint64_t> deep_marks_;
     std::uint64_t deep_epoch_=0;
@@ -299,6 +325,8 @@ private:
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
     int split_probe_database(std::uint64_t budget);
+    int factor_learned_database(std::uint64_t budget);
+    int coordinated_probe_database(std::uint64_t budget);
     void cancel_until(int level);
     int pick_branch_lit();
     void bump_variable(int variable);

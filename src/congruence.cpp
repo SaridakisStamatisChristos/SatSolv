@@ -1,4 +1,5 @@
 #include "satsolv/congruence.hpp"
+#include "satsolv/sweep.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <map>
@@ -103,7 +104,7 @@ bool components(const Formula& f, Work& work, std::vector<int>& component) {
 
 CongruenceResult simplify_congruence(const Formula& input, std::uint64_t budget,
     const std::function<void(const std::vector<int>&)>& emit,
-    const std::function<bool()>& interrupted) {
+    const std::function<bool()>& interrupted,std::uint64_t sweep_budget) {
     CongruenceResult result;
     if (input.variables < 0) throw std::invalid_argument("negative congruence variable count");
     if (budget == 0 || input.variables > 200000 || input.clauses.size() > 1000000 || interrupted()) return result;
@@ -120,6 +121,20 @@ CongruenceResult simplify_congruence(const Formula& input, std::uint64_t budget,
     }
     result.formula.variables=input.variables;
     for (auto c : input.clauses) if (normalize(c)) result.formula.clauses.push_back(std::move(c));
+    if(sweep_budget){
+        const auto sweep=sweep_equivalences(result.formula,sweep_budget,interrupted);
+        result.sweep_work=sweep.work;result.sweep_samples=sweep.samples;
+        result.sweep_attempts=sweep.attempts;result.sweep_equivalences=sweep.equivalences.size();
+        // Keep the entire proof sequence; only the certified binary
+        // conclusions need enter the working formula. SCC rewriting below
+        // uses the same signed mapping/reconstruction as ordinary congruence.
+        for(const auto& c:sweep.additions)emit(c);
+        for(const auto& [a,b]:sweep.equivalences){
+            result.formula.clauses.push_back({-a,b});
+            result.formula.clauses.push_back({a,-b});
+        }
+        if(!sweep.equivalences.empty())result.applied=true;
+    }
     SignedUnion equiv(input.variables); Work work{budget,interrupted};
     std::set<int> units;
     bool contradiction=false;
