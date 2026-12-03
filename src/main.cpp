@@ -71,6 +71,10 @@ void usage(std::ostream& os) {
           "  --experimental-parity-cardinality certified Hall and clique-coloring refutations\n"
           "  --experimental-parity-sparse-hall opt-in ALO/AMO clique-cover Hall refutations\n"
           "  --experimental-deep-minimize bounded recursive reason-DAG minimization\n"
+          "  --experimental-reach-minimize bounded transitive binary implication minimization\n"
+          "  --experimental-quotient-reach enable reach minimization only on majority-compressed congruence quotients\n"
+          "  --reach-minimize-start <n> first conflict threshold (default: 500000)\n"
+          "  --reach-minimize-budget <n> binary edge visits per conflict (default: 96)\n"
           "  --deep-minimize-budget <n> reason-literal visits per conflict\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
@@ -197,6 +201,11 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"probe_work\": " << s.probe_work << ",\n"
         << "  \"probe_attempts\": " << s.probe_attempts << ",\n"
         << "  \"probe_rounds\": " << s.probe_rounds << ",\n"
+        << "  \"quotient_reach_removed_variables\": " << s.quotient_reach_removed_variables << ",\n"
+        << "  \"quotient_reach_enabled\": " << s.quotient_reach_enabled << ",\n"
+        << "  \"reach_minimize_attempts\": " << s.reach_minimize_attempts << ",\n"
+        << "  \"reach_minimize_work\": " << s.reach_minimize_work << ",\n"
+        << "  \"reach_minimize_removed\": " << s.reach_minimize_removed << ",\n"
         << "  \"split_probe_rounds\": " << s.split_probe_rounds << ",\n"
         << "  \"split_probe_work\": " << s.split_probe_work << ",\n"
         << "  \"split_probe_pairs\": " << s.split_probe_pairs << ",\n"
@@ -248,7 +257,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -257,6 +266,8 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--reach-minimize-start") config.reach_minimize_start = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--reach-minimize-budget") config.reach_minimize_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-budget") config.split_probe_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-start") config.split_probe_start = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
@@ -294,6 +305,8 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-quotient-reach") { config.reach_minimize = true; config.quotient_reach = true; continue; }
+            if (arg == "--experimental-reach-minimize") { config.reach_minimize = true; continue; }
             if (arg == "--experimental-deep-minimize") { config.deep_minimize = true; continue; }
             if (arg == "--experimental-parity-sparse-hall") { config.parity_sparse_hall = true; config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-cardinality") { config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }

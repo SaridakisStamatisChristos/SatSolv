@@ -70,6 +70,10 @@ struct SolverConfig {
     bool parity_cardinality = false;
     bool parity_sparse_hall = false;
     bool deep_minimize = false;
+    bool reach_minimize = false;
+    bool quotient_reach = false;
+    std::uint64_t reach_minimize_start = 500000;
+    std::uint64_t reach_minimize_budget = 96;
     bool local_walk = false;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;
@@ -148,6 +152,8 @@ struct SolverStats {
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
     std::uint64_t parity_work=0, parity_equations=0, parity_dependency_rows=0, parity_extensions=0, parity_refuted=0, parity_proof_clauses=0;
+    std::uint64_t quotient_reach_removed_variables=0, quotient_reach_enabled=0;
+    std::uint64_t reach_minimize_attempts=0, reach_minimize_work=0, reach_minimize_removed=0;
     std::uint64_t deep_minimize_work=0, deep_minimize_attempts=0, deep_minimize_removed=0;
     bool proof_is_lrat=false;
     std::uint64_t parity_collapsed_pairs=0, parity_collapsed_clauses=0;
@@ -245,6 +251,12 @@ private:
     std::vector<std::uint64_t> literal_marks_;
     std::uint64_t literal_epoch_ = 0;
     std::vector<int> minimize_scratch_;
+    std::vector<int> reach_queue_;
+    std::vector<std::uint64_t> reach_marks_;
+    std::uint64_t reach_epoch_=0;
+    bool reach_redundant(int lit,std::uint64_t& budget);
+    bool reach_policy_enabled() const noexcept;
+    void configure_quotient_reach();
     std::vector<int> deep_stack_;
     std::vector<std::uint64_t> deep_marks_;
     std::uint64_t deep_epoch_=0;
