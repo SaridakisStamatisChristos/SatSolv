@@ -72,6 +72,8 @@ void usage(std::ostream& os) {
           "  --experimental-parity-sparse-hall opt-in ALO/AMO clique-cover Hall refutations\n"
           "  --experimental-deep-minimize bounded recursive reason-DAG minimization\n"
           "  --deep-minimize-budget <n> reason-literal visits per conflict\n"
+          "  --experimental-structural-resolution bounded-width transactional LRAT resolution refutation\n"
+          "  --resolution-budget <n> structural resolution work cap (default: 3000000)\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
           "  --bva-max-variables <n> max fresh variables per solve (default: 16)\n"
@@ -141,6 +143,9 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"parity_collapsed_clauses\": " << s.parity_collapsed_clauses << ",\n"
         << "  \"cardinality_rows\": " << s.cardinality_rows << ",\n"
         << "  \"cardinality_columns\": " << s.cardinality_columns << ",\n"
+        << "  \"resolution_work\": " << s.resolution_work << ",\n"
+        << "  \"resolution_pivots\": " << s.resolution_pivots << ",\n"
+        << "  \"resolution_refuted\": " << s.resolution_refuted << ",\n"
         << "  \"cardinality_kind\": " << s.cardinality_kind << ",\n"
         << "  \"parity_equations\": " << s.parity_equations << ",\n"
         << "  \"parity_dependency_rows\": " << s.parity_dependency_rows << ",\n"
@@ -248,7 +253,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--resolution-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -262,6 +267,7 @@ int main(int argc, char** argv) {
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-start-conflicts") config.walk_start_conflicts = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--deep-minimize-budget") config.deep_minimize_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--resolution-budget") config.resolution_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--parity-budget") config.parity_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-budget") config.bva_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-max-variables") config.bva_max_variables = integer_option<std::uint64_t>(value, arg);
@@ -295,6 +301,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
             if (arg == "--experimental-deep-minimize") { config.deep_minimize = true; continue; }
+            if (arg == "--experimental-structural-resolution") { config.structural_resolution = true; config.parity_lrat_output = true; continue; }
             if (arg == "--experimental-parity-sparse-hall") { config.parity_sparse_hall = true; config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-cardinality") { config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-or-collapse") { config.parity_or_collapse = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
