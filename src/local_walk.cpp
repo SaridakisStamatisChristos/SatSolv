@@ -42,11 +42,64 @@ class Walker {
     const std::vector<std::int8_t>& phase;
     Work& w;
     Random rng;
+    LocalWalkOptions opt;
     std::vector<std::vector<int>> clauses;
     std::vector<std::vector<U>> occ; // (clause ID << 1) | positive
     std::vector<std::int8_t> fixed;
     std::vector<std::uint8_t> value,frozen;
     std::vector<U> count,weight,position,bad;
+    std::vector<Id> true_xor;
+    std::vector<std::int64_t> cached;
+    std::vector<std::uint8_t> pair_seen;
+    std::vector<std::int8_t> pair_change;
+    std::vector<U> touched;
+    std::vector<std::uint8_t> active;
+    Id full_bad=0,activation_cursor=0;
+    bool selected(Id c)const{return !opt.progressive||active[c]!=0;}
+    Id unsatisfied()const{return opt.progressive?full_bad:bad.size();}
+    // Monotone activation: work on a bounded batch of currently violated
+    // constraints, then add further violated clauses when the active set
+    // is satisfied. All original counts remain current, including inactive
+    // rows. This is a SAT-only relaxation, not a proof of UNSAT.
+    void activate_more(){
+        constexpr Id batch=32;
+        Id added=0;
+        for(Id scanned=0;scanned<clauses.size()&&added<batch;++scanned){
+            w.take();const Id c=activation_cursor;
+            if(++activation_cursor==clauses.size())activation_cursor=0;
+            if(frozen[c]||active[c]||count[c])continue;
+            active[c]=1;add_bad(static_cast<U>(c));
+            if(opt.cached_scores)contribution(c,weight[c]);
+            ++added;++w.out.activated_clauses;
+        }
+        if(!added&&full_bad)throw std::logic_error("local-walk activation invariant");
+        if(added)++w.out.activation_rounds;
+    }
+    // For normalized, unfrozen clauses: the contribution to weighted
+    // break-minus-make is -w for every variable at count=0, +w for
+    // the unique true variable at count=1, and zero otherwise.
+    void contribution(Id c,std::int64_t delta){
+        if(!selected(c))return;
+        if(!count[c]){
+            for(int l:clauses[c]){w.take();cached[var(l)]-=delta;}
+        }else if(count[c]==1){w.take();cached[true_xor[c]]+=delta;}
+    }
+    void change_weight(Id c,U next_weight){
+        if(opt.cached_scores)contribution(c,static_cast<std::int64_t>(next_weight)-static_cast<std::int64_t>(weight[c]));
+        weight[c]=next_weight;
+    }
+    void remember(){
+        const auto remaining=unsatisfied();
+        if(remaining>=w.out.best_unsat)return;
+        w.out.best_unsat=remaining;
+        if(opt.feedback||opt.repair){
+            // Charge the complete copy before publishing a snapshot. A
+            // cancellation during a flip leaves the previous snapshot valid.
+            w.take(value.size());
+            std::vector<std::int8_t> snapshot(value.begin(),value.end());
+            w.out.best_phase.swap(snapshot);w.out.hint_unsat=remaining;
+        }
+    }
     bool lit_true(int l) const {return (value[var(l)]!=0)==(l>0);}
     void add_bad(U c){
         if(position[c]!=absent)throw std::logic_error("duplicate local-walk unsat clause");
@@ -122,32 +175,125 @@ class Walker {
             w.take();value[v]=static_cast<std::uint8_t>(fixed[v]>=0?fixed[v]:
                 v<phase.size()&&phase[v]>=0?phase[v]!=0:rng.draw()&1ULL);
         }
+        if(opt.progressive){w.take(clauses.size());active.assign(clauses.size(),0);}
         for(Id i=0;i<clauses.size();++i){
             w.take();if(frozen[i])continue;
             for(int l:clauses[i]){w.take();if(lit_true(l))++count[i];}
-            if(!count[i])add_bad(static_cast<U>(i));
+            if(!count[i]){if(opt.progressive)++full_bad;else add_bad(static_cast<U>(i));}
         }
-        w.out.initial_unsat=w.out.best_unsat=bad.size();
+        w.out.initial_unsat=w.out.best_unsat=unsatisfied();
+        if(opt.repair){w.take(value.size());w.out.best_phase.assign(value.begin(),value.end());w.out.hint_unsat=w.out.initial_unsat;}
+        if(opt.cached_scores){
+            w.take(value.size()+clauses.size());
+            cached.assign(value.size(),0);true_xor.assign(clauses.size(),0);
+            for(Id i=0;i<clauses.size();++i){
+                w.take();if(frozen[i])continue;
+                for(int l:clauses[i]){w.take();if(lit_true(l))true_xor[i]^=var(l);}
+                contribution(i,weight[i]);
+            }
+        }
+        if(opt.pair_moves){
+            w.take(2*clauses.size());
+            pair_seen.assign(clauses.size(),0);pair_change.assign(clauses.size(),0);
+        }
+        if(opt.progressive&&full_bad)activate_more();
+        audit();
     }
-    std::int64_t score(Id v){
+    std::int64_t scan_score(Id v){
         std::int64_t delta=0;
         for(U edge:occ[v]){
             w.take();const U c=edge>>1U;if(frozen[c])continue;
+            if(!selected(c))continue;
             const bool before=(edge&1U)==value[v];
             if(before&&count[c]==1)delta+=weight[c];
             else if(!before&&count[c]==0)delta-=weight[c];
         }
         return delta;
     }
+    std::int64_t score(Id v){
+        if(!opt.cached_scores)return scan_score(v);
+        w.take();return cached[v];
+    }
+    void audit(){
+        if(!opt.audit_scores||!opt.cached_scores)return;
+        for(Id v=1;v<value.size();++v){
+            w.take();
+            if(cached[v]!=scan_score(v))throw std::logic_error("local-walk cached score mismatch");
+            ++w.out.score_checks;
+        }
+    }
+    // Compute the exact simultaneous two-flip change in weighted unsatisfied
+    // objective. Count shared clauses once, even when both literals occur.
+    std::int64_t pair_score(Id a,Id b){
+        touched.clear();
+        for(Id v:{a,b})for(U edge:occ[v]){
+            w.take();const U c=edge>>1U;if(frozen[c])continue;
+            if(!selected(c))continue;
+            if(!pair_seen[c]){pair_seen[c]=1;pair_change[c]=0;touched.push_back(c);}
+            pair_change[c]=static_cast<std::int8_t>(pair_change[c]+((edge&1U)==value[v]?-1:1));
+        }
+        std::int64_t delta=0;
+        for(U c:touched){
+            w.take();const auto after=static_cast<std::int64_t>(count[c])+pair_change[c];
+            if(after<0||after>static_cast<std::int64_t>(clauses[c].size()))throw std::logic_error("local-walk pair count");
+            delta+=(static_cast<std::int64_t>(after==0)-static_cast<std::int64_t>(count[c]==0))*weight[c];
+            pair_seen[c]=0;
+        }
+        ++w.out.pair_attempts;
+        return delta;
+    }
+    Id partner(Id a){
+        // Bounded neighborhoods of clauses that a singleton would break.
+        // No speculative flips, no global pair enumeration, no fixed vars.
+        constexpr Id edge_cap=64,literal_scan_cap=64,partner_cap=8,degree_cap=256;
+        if(occ[a].size()>degree_cap)return 0;
+        std::vector<Id> candidates;
+        Id edges=0,scanned=0;
+        for(U edge:occ[a]){
+            if(edges++>=edge_cap||scanned>=literal_scan_cap||candidates.size()>=partner_cap)break;
+            w.take();const U c=edge>>1U;
+            if(frozen[c]||!selected(c)||count[c]!=1||(edge&1U)!=value[a])continue;
+            for(int l:clauses[c]){
+                if(scanned++>=literal_scan_cap||candidates.size()>=partner_cap)break;
+                w.take();const Id b=var(l);
+                if(b==a||fixed[b]>=0||occ[b].size()>degree_cap-occ[a].size())continue;
+                if(std::find(candidates.begin(),candidates.end(),b)==candidates.end())candidates.push_back(b);
+            }
+        }
+        Id selected=0;auto best=std::min<std::int64_t>(0,score(a));
+        for(Id b:candidates){
+            const auto delta=pair_score(a,b);
+            if(delta<best){best=delta;selected=b;}
+        }
+        return selected;
+    }
+    std::uint64_t break_weight(Id v){
+        std::uint64_t breaks=0;
+        for(U edge:occ[v]){
+            w.take();const U c=edge>>1U;
+            if(!frozen[c]&&selected(c)&&count[c]==1&&(edge&1U)==value[v])++breaks;
+        }
+        // Integer exponential distribution, every candidate stays reachable.
+        return std::uint64_t{1}<<(24-std::min<std::uint64_t>(24,breaks));
+    }
     void flip(Id v){
         for(U edge:occ[v]){
             w.take();const U c=edge>>1U;if(frozen[c])continue;
+            if(opt.cached_scores)contribution(c,-static_cast<std::int64_t>(weight[c]));
             if((edge&1U)==value[v]){
                 if(!count[c])throw std::logic_error("local-walk count underflow");
-                if(--count[c]==0)add_bad(c);
-            }else if(count[c]++==0)remove_bad(c);
+                if(--count[c]==0){
+                    if(opt.progressive)++full_bad;
+                    if(selected(c))add_bad(c);
+                }
+            }else if(count[c]++==0){
+                if(opt.progressive){if(!full_bad)throw std::logic_error("local-walk full count underflow");--full_bad;}
+                if(selected(c))remove_bad(c);
+            }
+            if(opt.cached_scores){true_xor[c]^=v;contribution(c,weight[c]);}
         }
         value[v]^=1U;++w.out.flips;
+        audit();
     }
     bool accept(){
         // Independently scan every unnormalized input clause. The indexed
@@ -165,20 +311,30 @@ class Walker {
         w.out.model=std::move(model);w.out.found=true;return true;
     }
 public:
-    Walker(const Formula& f,const std::vector<std::int8_t>& p,Work& work,std::uint64_t seed):
-        original(f),phase(p),w(work),rng{seed}{}
+    Walker(const Formula& f,const std::vector<std::int8_t>& p,Work& work,std::uint64_t seed,LocalWalkOptions options):
+        original(f),phase(p),w(work),rng{seed},opt(options){}
     void run(){
         if(!normalize()||!propagate_units())return;
         initialize();std::uint64_t stale=0;
         std::vector<Id> candidates;
-        while(!bad.empty()){
+        std::vector<std::uint64_t> probabilities;
+        while(unsatisfied()){
+            if(bad.empty()){
+                if(!opt.progressive)throw std::logic_error("local-walk bad list invariant");
+                activate_more();stale=0;audit();
+            }
             w.take();const U c=bad[rng.pick(bad.size())];candidates.clear();
             for(int l:clauses[c]){w.take();if(fixed[var(l)]<0)candidates.push_back(var(l));}
             if(candidates.empty())return;
             Id choice=candidates.front();
             // Focused random walk / weighted make-break, with noise increasing
             // on plateaus. Stable input-independent policy and seeded ties.
-            if(rng.pick(100)<(stale>=1024?45U:20U)){
+            if(opt.probabilistic){
+                probabilities.clear();std::uint64_t sum=0;
+                for(Id v:candidates){w.take();const auto weight_value=break_weight(v);probabilities.push_back(weight_value);sum+=weight_value;}
+                auto draw=rng.draw()%sum;
+                for(Id i=0;i<candidates.size();++i){w.take();if(draw<probabilities[i]){choice=candidates[i];break;}draw-=probabilities[i];}
+            }else if(rng.pick(100)<(stale>=1024?45U:20U)){
                 choice=candidates[rng.pick(candidates.size())];
             }else{
                 auto best=std::numeric_limits<std::int64_t>::max();Id ties=0;
@@ -188,14 +344,26 @@ public:
                     else if(delta==best&&rng.pick(++ties)==0)choice=v;
                 }
             }
+            const auto before_flips=w.out.flips;
+            const auto before_best=w.out.best_unsat;
+            const Id second=opt.pair_moves&&stale>=opt.pair_stale?partner(choice):0;
             flip(choice);
-            if(bad.size()<w.out.best_unsat){w.out.best_unsat=bad.size();stale=0;}
+            // Never move away from a complete model found by the first flip.
+            // Publish any completed improved intermediate state before a
+            // second flip can be interrupted.
+            remember();
+            if(second&&unsatisfied()&&!bad.empty()){
+                flip(second);++w.out.pair_moves;remember();
+            }
+            if(w.out.best_unsat<before_best)stale=0;
             else ++stale;
             if(!bad.empty()&&stale&&stale%128==0){
-                for(U id:bad){w.take();if(weight[id]<1024)++weight[id];}
+                for(U id:bad){w.take();if(weight[id]<1024)change_weight(id,weight[id]+1);}
+                audit();
             }
-            if(w.out.flips%4096==0){
-                for(Id i=0;i<weight.size();++i){w.take();if(count[i]&&weight[i]>1)--weight[i];}
+            if(w.out.flips/4096!=before_flips/4096){
+                for(Id i=0;i<weight.size();++i){w.take();if(count[i]&&weight[i]>1)change_weight(i,weight[i]-1);}
+                audit();
             }
         }
         (void)accept();
@@ -204,12 +372,21 @@ public:
 }
 LocalWalkResult walk_model(const Formula& formula,const std::vector<std::int8_t>& phase,
                            std::uint64_t seed,std::uint64_t budget,
-                           const std::function<bool()>& interrupted){
+                           const std::function<bool()>& interrupted,LocalWalkOptions options,
+                           const std::function<bool()>& repair_interrupted){
     LocalWalkResult out;
     if(!budget||formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000||interrupted())return out;
-    Work work{out,budget,interrupted};
-    try{Walker(formula,phase,work,seed).run();}
+    const auto walk_budget=options.repair?budget-budget/4:budget;
+    Work work{out,walk_budget,interrupted};
+    try{Walker(formula,phase,work,seed,options).run();}
     catch(const Stop&){out.found=false;out.model.clear();}
+    const auto& repair_stop=repair_interrupted?repair_interrupted:interrupted;
+    if(options.repair&&!out.found&&!out.best_phase.empty()&&out.work<budget&&!repair_stop()){
+        auto repair=repair_model(formula,out.best_phase,budget-out.work,repair_stop);
+        out.work+=repair.work;out.repair_work=repair.work;out.repair_attempts=repair.repair_attempts;
+        out.repair_found=repair.repair_found;out.repair_variables=repair.repair_variables;
+        if(repair.found){out.found=true;out.best_unsat=0;out.model=std::move(repair.model);}
+    }
     return out;
 }
 }

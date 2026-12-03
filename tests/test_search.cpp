@@ -10,6 +10,122 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
+    static void learned_factor_proof(const std::filesystem::path& cnf,const std::filesystem::path& proof){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        Solver solver(config);solver.reset(14);
+        std::ofstream original(cnf);
+        if(!original)throw std::runtime_error("cannot write factor proof fixture");
+        original<<"p cnf 14 12\n";
+        for(int i=3;i<=10;++i){
+            const std::vector<int> row{1,2,i,11};
+            for(int l:row)original<<l<<' ';
+            original<<"0\n";
+            solver.add_clause(row,false);
+            solver.add_clause(row,true,4);
+        }
+        for(const auto& row:std::vector<std::vector<int>>{{13,14},{13,-14},{-13,14},{-13,-14}}){
+            for(int l:row)original<<l<<' ';
+            original<<"0\n";solver.add_clause(row,false);
+        }
+        original.close();if(original.fail())throw std::runtime_error("factor fixture write failed");
+        solver.proof_.open(proof,std::ios::out|std::ios::trunc|std::ios::binary);
+        if(!solver.proof_)throw std::runtime_error("cannot write factor proof");
+        solver.proof_enabled_=true;
+        assert(solver.factor_learned_database(100000)==-1);
+        assert(solver.stats_.learned_factor_extensions==1&&solver.nvars_==15&&solver.stats_.learned_factor_removed==8);
+        solver.compact_clause_arena();
+        // The independent two-variable contradictory component makes this
+        // final unit RUP; its propagated conflict then justifies the empty row.
+        solver.log_clause({13});
+        const int reason=solver.add_clause({13},true,1);
+        assert(solver.enqueue(13,reason));
+        assert(solver.propagate()>=0);
+        solver.log_empty();solver.flush_proof();solver.proof_.close();
+        if(solver.proof_.fail())throw std::runtime_error("factor proof write failed");
+        solver.proof_enabled_=false;
+        assert(std::filesystem::file_size(proof)==solver.stats_.proof_bytes);
+    }
+    static void learned_factor_invariants(){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        config.target_phases=true;config.reason_bump=true;config.deep_minimize=true;config.reach_minimize=true;
+        Solver solver(config);solver.reset(12);
+        // All parents are original constraints in this private structural
+        // fixture, also inserted as learned rows to exercise retirement.
+        for(int i=3;i<=10;++i){
+            const std::vector<int> row{1,2,i,11};
+            solver.add_clause(row,false);solver.add_clause(row,true,4);
+        }
+        assert(solver.factor_learned_database(0)==-1&&solver.nvars_==12);
+        assert(solver.factor_learned_database(100000)==-1);
+        assert(solver.nvars_==13&&solver.stats_.learned_factor_extensions==1&&solver.stats_.learned_factor_removed==8);
+        assert(solver.literal_values_.size()==26&&solver.reach_marks_.size()==26&&solver.deep_marks_.size()==14&&solver.target_phase_.size()==14);
+        solver.compact_clause_arena();
+        // Exercise extension-variable propagation and root reason retention.
+        assert(solver.enqueue(-1,-1)&&solver.enqueue(-2,-1));
+        assert(solver.propagate()==-1&&solver.value_lit(-13)==1);
+        assert(solver.reasons_[13]>=0);
+        solver.reset(3);assert(solver.nvars_==3&&solver.stats_.learned_factor_extensions==0);
+    }
+    static void coordinated_probe_invariants(){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        Solver solver(config);solver.reset(5);
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{1,3},{-2,4},{-3,4},{4,5}})solver.add_clause(c,false);
+        assert(solver.coordinated_probe_database(0)==-1&&solver.stats_.coordinated_probe_rounds==0);
+        const auto result=solver.coordinated_probe_database(100000);
+        assert(result==-1&&solver.value_lit(4)==1&&solver.decision_level()==0&&!solver.probing_);
+        assert(solver.stats_.split_probe_work>0&&solver.stats_.coordinated_probe_work==solver.stats_.probe_work+solver.stats_.vivify_work);
+        assert(solver.stats_.coordinated_probe_work<=100000&&solver.stats_.coordinated_probe_rounds==1);
+        solver.reset(3);
+        solver.add_clause({1},false);solver.add_clause({-1,2},false);solver.add_clause({-2,3},false);
+        assert(solver.value_lit(3)<0);
+        assert(solver.coordinated_probe_database(1)==-1&&solver.value_lit(3)==1);
+        assert(solver.stats_.coordinated_probe_work<=1&&solver.decision_level()==0);
+    }
+    static std::vector<int> quotient_reach_witness(){
+        SolverConfig config;config.reach_minimize=true;config.quotient_reach=true;
+        config.reach_minimize_start=0;config.reach_minimize_budget=96;
+        Solver solver(config);solver.reset(12);
+        solver.add_clause({-2,3},false);solver.add_clause({-3,4},false);
+        // Original clause {1,2,4,5} is itself RUP using these two parents.
+        solver.add_clause({1,2,4,5,6},false);solver.add_clause({1,2,4,5,-6},false);
+        std::vector<int> c{1,2,4,5};
+        solver.configure_quotient_reach();
+        assert(!solver.reach_policy_enabled()&&solver.reach_marks_.empty());
+        solver.minimize_clause(c);assert(c.size()==4&&solver.stats_.reach_minimize_work==0);
+        for(int v=7;v<=11;++v)solver.decision_enabled_[static_cast<std::size_t>(v)]=0;
+        solver.configure_quotient_reach();
+        assert(!solver.reach_policy_enabled()&&solver.stats_.quotient_reach_removed_variables==5);
+        solver.decision_enabled_[12]=0;
+        solver.configure_quotient_reach();
+        assert(solver.reach_policy_enabled()&&solver.stats_.quotient_reach_removed_variables==6);
+        solver.minimize_clause(c);
+        assert((c==std::vector<int>{1,4,5}));
+        assert(solver.stats_.reach_minimize_removed==1&&solver.stats_.reach_minimize_work>0);
+        solver.reset(12);assert(!solver.reach_policy_enabled()&&solver.reach_marks_.empty());
+        return c;
+    }
+    static void reach_minimize_invariants(){
+        SolverConfig config;config.reach_minimize=true;config.reach_minimize_start=0;config.reach_minimize_budget=64;
+        Solver solver(config);solver.reset(6);
+        // 2 -> 3 -> 4. In a clause containing 2 and 4, 2 is redundant.
+        solver.add_clause({-2,3},false);solver.add_clause({-3,4},false);
+        std::vector<int> c{1,2,4,5};
+        solver.minimize_clause(c);
+        assert((c==std::vector<int>{1,4,5}));
+        assert(solver.stats_.reach_minimize_removed==1&&solver.stats_.reach_minimize_work<=64);
+        solver.config_.reach_minimize_budget=1;c={1,2,4,5};
+        solver.minimize_clause(c);assert((c==std::vector<int>{1,2,4,5}));
+        solver.config_.reach_minimize_budget=64;c={1,2,5,6};
+        solver.minimize_clause(c);assert((c==std::vector<int>{1,2,5,6}));
+        solver.reach_epoch_=std::numeric_limits<std::uint64_t>::max();
+        c={1,2,4,5};solver.minimize_clause(c);assert(c.size()==3);
+        solver.reset(6);assert(solver.reach_epoch_==0&&solver.stats_.reach_minimize_removed==0);
+        // A failed-literal path alone is deliberately not used.
+        solver.add_clause({-2,3},false);solver.add_clause({-3,-2},false);
+        c={1,2,4};solver.minimize_clause(c);assert((c==std::vector<int>{1,2,4}));
+        solver.config_.reach_minimize_start=1;c={1,2,4};
+        solver.minimize_clause(c);assert(c.size()==3);
+    }
     static void split_probe_invariants(){
         SolverConfig config;config.fast_core=true;config.literal_cache=true;
         Solver solver(config);solver.reset(5);
@@ -331,9 +447,21 @@ void parity_invariants(){
     const auto c=solver.solve(g);assert(c.stats.parity_proof_clauses==a.stats.parity_proof_clauses&&c.stats.parity_work==a.stats.parity_work);
 }
 }
-int main() {
+int main(int argc,char** argv) {
+    if(argc==4&&std::string(argv[1])=="--factor-proof"){
+        satsolv::SolverSearchTestAccess::learned_factor_proof(argv[2],argv[3]);
+        return 0;
+    }
+    if(argc!=1)return 2;
     parity_invariants();
+    satsolv::SolverSearchTestAccess::learned_factor_invariants();
+    satsolv::SolverSearchTestAccess::coordinated_probe_invariants();
     satsolv::SolverSearchTestAccess::split_probe_invariants();
+    satsolv::SolverSearchTestAccess::reach_minimize_invariants();
+    // Independent RUP replay of the actual native output, without adding the
+    // intermediate pre-minimized learned clause to the oracle database.
+    const auto witness=satsolv::SolverSearchTestAccess::quotient_reach_witness();
+    assert(rup({{-2,3},{-3,4},{1,2,4,5,6},{1,2,4,5,-6}},witness,12));
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();

@@ -1,4 +1,4 @@
-name: Current Core v19 qualification
+name: Current Core v36-v40 adaptive hybrid research
 on:
   pull_request:
     paths:
@@ -11,6 +11,15 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/current-v15.yml'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Certification only, frozen promotion gate, or diagnostic eight-feature ablation'
+        type: choice
+        default: qualification
+        options:
+          - certification
+          - qualification
+          - ablation
 permissions:
   contents: read
 jobs:
@@ -31,9 +40,18 @@ jobs:
           git -C /tmp/cake_lpr checkout 033aad53d1733bd4b8ca41cf6f1b5fb5d84f8de2
           (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
           python3 tools/current_v19_gate_check.py
+          python3 tools/r7_research_check.py
+          build/satsolv_search_tests --factor-proof factor-witness.cnf factor-witness.drat
+          bash tools/verify_drat.sh /tmp/drat-trim-bin factor-witness.cnf factor-witness.drat
           python3 tools/sparse_hall_model_audit.py
           python3 tools/local_walk_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output local-walk-certification.json
           python3 tools/split_probe_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output split-probe-certification.json
+          python3 tools/reach_minimize_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output reach-minimize-certification.json
+          python3 tools/quotient_reach_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output quotient-reach-certification.json
+          python3 tools/walk_batch_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output walk-batch-certification.json
+          python3 tools/walk_tick_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output walk-tick-certification.json
+          python3 tools/adaptive_hybrid_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output adaptive-hybrid-certification.json
+          python3 tools/sweep_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output sweep-certification.json
           python3 tools/sparse_hall_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --cake /tmp/cake_lpr/cake_lpr --output sparse-hall-certification.json
           python3 -c "import json; d=json.load(open('sparse-hall-certification.json')); assert d['status']=='PASS' and len(d['rows'])==128"
       - uses: actions/upload-artifact@v4
@@ -44,8 +62,17 @@ jobs:
             sparse-hall-certification.json
             local-walk-certification.json
             split-probe-certification.json
+            reach-minimize-certification.json
+            quotient-reach-certification.json
+            walk-batch-certification.json
+            walk-tick-certification.json
+            adaptive-hybrid-certification.json
+            sweep-certification.json
+            factor-witness.cnf
+            factor-witness.drat
           if-no-files-found: warn
   qualification:
+    if: (github.event_name == 'pull_request' && github.head_ref != 'exp/satsolv-r7-v26-v28' && github.head_ref != 'exp/satsolv-v36-v40-adaptive-hybrid') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'qualification')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -79,7 +106,7 @@ jobs:
           m=Path('sparse-hall-manifest.json')
           m.write_text(json.dumps({'count':len(cases),'instances':cases}))
           profile=json.load(open('evidence/core-v19-baseline.json'))
-          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']+['--experimental-quotient-reach','--experimental-walk-cache','--experimental-walk-feedback','--experimental-walk-pairs','--experimental-walk-progressive']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
           Path('sparse-hall-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
           PY
       - run: python3 tools/fetch_benchmarks.py --manifest sparse-hall-manifest.json --dest benchmarks/cache
@@ -107,4 +134,116 @@ jobs:
           name: sparse-hall-aggregate
           path: sparse-hall-summary.json
           if-no-files-found: warn
-      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['retention_gate'] and d['strict_kissat_numerical_superiority'], 'v19 baseline retention/superiority failed'"
+      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['successor_gate'] and d['strict_kissat_numerical_superiority'], 'v26-v28 gain/retention/Kissat gate failed; preserve v19'"
+
+  hybrid:
+    if: github.event_name == 'pull_request' && github.head_ref == 'exp/satsolv-v36-v40-adaptive-hybrid'
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+      V22_COMMIT: 1b5fe321df884a8948bf0796f96dd946a70ca9f0
+      R7_COMMIT: d88fcee903cbc1cb73e5ea0fdffd2b72393a834c
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin "$V22_COMMIT" "$R7_COMMIT"
+          git worktree add --detach /tmp/v22 "$V22_COMMIT"
+          git worktree add --detach /tmp/r7 "$R7_COMMIT"
+          test "$(git -C /tmp/v22 rev-parse HEAD)" = "$V22_COMMIT"
+          test "$(git -C /tmp/r7 rev-parse HEAD)" = "$R7_COMMIT"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          cmake -S /tmp/v22 -B /tmp/v22/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/v22/build --target satsolv -j2
+          cmake -S /tmp/r7 -B /tmp/r7/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/r7/build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - run: python3 tools/adaptive_hybrid_gate.py prepare --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --commit "$GITHUB_SHA" --shard "$SHARD" --binary build/satsolv --v22 /tmp/v22/build/satsolv --r7 /tmp/r7/build/satsolv --kissat /tmp/kissat/build/kissat --shard-manifest hybrid-manifest.json --config hybrid-config.json
+      - run: python3 tools/fetch_benchmarks.py --manifest hybrid-manifest.json --dest benchmarks/cache
+      - run: python3 tools/mixed_campaign.py --manifest hybrid-manifest.json --config hybrid-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --output "hybrid-result-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-shard-${{ matrix.shard }}
+          path: hybrid-result-${{ matrix.shard }}.json
+          if-no-files-found: warn
+  hybrid-aggregate:
+    needs: hybrid
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hybrid-shard-*
+          path: hybrid-evidence
+          merge-multiple: true
+      - run: python3 tools/adaptive_hybrid_gate.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --commit "$GITHUB_SHA" --directory hybrid-evidence --output hybrid-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-summary
+          path: hybrid-summary.json
+          if-no-files-found: warn
+  ablation:
+    if: (github.event_name == 'pull_request' && github.head_ref == 'exp/satsolv-r7-v26-v28') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ablation')
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - run: python3 tools/r7_ablation_gate.py prepare --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --commit "$GITHUB_SHA" --shard "$SHARD" --binary build/satsolv --kissat /tmp/kissat/build/kissat --shard-manifest r7-ablation-manifest.json --config r7-ablation-config.json
+      - run: python3 tools/fetch_benchmarks.py --manifest r7-ablation-manifest.json --dest benchmarks/cache
+      - run: python3 tools/mixed_campaign.py --manifest r7-ablation-manifest.json --config r7-ablation-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --output "r7-ablation-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r7-ablation-shard-${{ matrix.shard }}
+          path: r7-ablation-${{ matrix.shard }}.json
+          if-no-files-found: warn
+  ablation-aggregate:
+    needs: ablation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: r7-ablation-shard-*
+          path: r7-ablation-evidence
+          merge-multiple: true
+      - run: python3 tools/r7_ablation_gate.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --commit "$GITHUB_SHA" --directory r7-ablation-evidence --output r7-ablation-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r7-ablation-summary
+          path: r7-ablation-summary.json
+          if-no-files-found: warn
