@@ -10,6 +10,41 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
+    static void learned_factor_proof(const std::filesystem::path& cnf,const std::filesystem::path& proof){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        Solver solver(config);solver.reset(14);
+        std::ofstream original(cnf);
+        if(!original)throw std::runtime_error("cannot write factor proof fixture");
+        original<<"p cnf 14 12\n";
+        for(int i=3;i<=10;++i){
+            const std::vector<int> row{1,2,i,11};
+            for(int l:row)original<<l<<' ';
+            original<<"0\n";
+            solver.add_clause(row,false);
+            solver.add_clause(row,true,4);
+        }
+        for(const auto& row:std::vector<std::vector<int>>{{13,14},{13,-14},{-13,14},{-13,-14}}){
+            for(int l:row)original<<l<<' ';
+            original<<"0\n";solver.add_clause(row,false);
+        }
+        original.close();if(original.fail())throw std::runtime_error("factor fixture write failed");
+        solver.proof_.open(proof,std::ios::out|std::ios::trunc|std::ios::binary);
+        if(!solver.proof_)throw std::runtime_error("cannot write factor proof");
+        solver.proof_enabled_=true;
+        assert(solver.factor_learned_database(100000)==-1);
+        assert(solver.stats_.learned_factor_extensions==1&&solver.nvars_==15&&solver.stats_.learned_factor_removed==8);
+        solver.compact_clause_arena();
+        // The independent two-variable contradictory component makes this
+        // final unit RUP; its propagated conflict then justifies the empty row.
+        solver.log_clause({13});
+        const int reason=solver.add_clause({13},true,1);
+        assert(solver.enqueue(13,reason));
+        assert(solver.propagate()>=0);
+        solver.log_empty();solver.flush_proof();solver.proof_.close();
+        if(solver.proof_.fail())throw std::runtime_error("factor proof write failed");
+        solver.proof_enabled_=false;
+        assert(std::filesystem::file_size(proof)==solver.stats_.proof_bytes);
+    }
     static void learned_factor_invariants(){
         SolverConfig config;config.fast_core=true;config.literal_cache=true;
         config.target_phases=true;config.reason_bump=true;config.deep_minimize=true;config.reach_minimize=true;
@@ -407,7 +442,12 @@ void parity_invariants(){
     const auto c=solver.solve(g);assert(c.stats.parity_proof_clauses==a.stats.parity_proof_clauses&&c.stats.parity_work==a.stats.parity_work);
 }
 }
-int main() {
+int main(int argc,char** argv) {
+    if(argc==4&&std::string(argv[1])=="--factor-proof"){
+        satsolv::SolverSearchTestAccess::learned_factor_proof(argv[2],argv[3]);
+        return 0;
+    }
+    if(argc!=1)return 2;
     parity_invariants();
     satsolv::SolverSearchTestAccess::learned_factor_invariants();
     satsolv::SolverSearchTestAccess::coordinated_probe_invariants();
