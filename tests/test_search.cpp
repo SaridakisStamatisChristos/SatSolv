@@ -38,6 +38,7 @@ struct SolverSearchTestAccess {
         assert(solver.coordinated_probe_database(0)==-1&&solver.stats_.coordinated_probe_rounds==0);
         const auto result=solver.coordinated_probe_database(100000);
         assert(result==-1&&solver.value_lit(4)==1&&solver.decision_level()==0&&!solver.probing_);
+        assert(solver.stats_.split_probe_work>0&&solver.stats_.coordinated_probe_work==solver.stats_.probe_work+solver.stats_.vivify_work);
         assert(solver.stats_.coordinated_probe_work<=100000&&solver.stats_.coordinated_probe_rounds==1);
     }
     static std::vector<int> quotient_reach_witness(){
