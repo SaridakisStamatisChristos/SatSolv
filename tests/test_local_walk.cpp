@@ -35,8 +35,8 @@ int main(){
     const auto b=walk_model(flip,{1,1,1},1,10000,never);
     assert(b.found&&verify(flip,b.model)&&b.flips>0);
     const Formula unsat{2,{{1,2},{1,-2},{-1,2},{-1,-2}}};
-    const auto c=walk_model(unsat,{},1,10000,never);
-    assert(!c.found&&c.model.empty()&&c.work<=10000&&c.flips>0);
+    const auto unsat_result=walk_model(unsat,{},1,10000,never);
+    assert(!unsat_result.found&&unsat_result.model.empty()&&unsat_result.work<=10000&&unsat_result.flips>0);
     assert(walk_model(Formula{0,{}},{},1,100,never).found);
     for(const auto& f:{Formula{0,{{}}},Formula{1,{{1},{-1}}},Formula{1,{{0}}},Formula{1,{{std::numeric_limits<int>::min()}}}}){
         const auto x=walk_model(f,{},1,10000,never);assert(!x.found&&x.model.empty());
@@ -82,9 +82,9 @@ int main(){
     std::mt19937 rng(17017);unsigned sats=0,found=0;std::uint64_t oracle_checks=0;
     for(unsigned i=0;i<1200;++i){
         Formula f;f.variables=1+static_cast<int>(rng()%8U);
-        for(unsigned j=0,m=rng()%25U;j<m;++j){
+        for(unsigned j=0,m=static_cast<unsigned>(rng()%25U);j<m;++j){
             std::vector<int> c;
-            for(unsigned k=0,n=1+rng()%5U;k<n;++k){
+            for(unsigned k=0,n=1U+static_cast<unsigned>(rng()%5U);k<n;++k){
                 const int v=1+static_cast<int>(rng()%static_cast<unsigned>(f.variables));
                 c.push_back(rng()%2U?v:-v);
             }
