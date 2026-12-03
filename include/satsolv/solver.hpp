@@ -41,6 +41,8 @@ struct SolverConfig {
     bool telemetry = false;
     bool profile_core = false;
     bool congruence = true;
+    bool clausal_sweep=false;
+    std::uint64_t sweep_budget=3000000;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
     bool dynamic_lbd = false;
@@ -115,6 +117,7 @@ struct SolverStats {
     std::uint64_t congruence_and_gates = 0;
     std::uint64_t congruence_work = 0;
     std::uint64_t congruence_rounds = 0;
+    std::uint64_t sweep_work=0, sweep_samples=0, sweep_attempts=0, sweep_equivalences=0;
     std::uint64_t watch_visits = 0;
     std::uint64_t blocker_hits = 0;
     std::uint64_t descriptor_scans = 0;

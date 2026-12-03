@@ -1317,7 +1317,9 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (config_.congruence) {
         congruent = simplify_congruence(*input, config_.congruence_budget,
             [this](const std::vector<int>& clause) { log_clause(clause); },
-            [this]() { return timed_out(); });
+            [this]() { return timed_out(); },config_.clausal_sweep?config_.sweep_budget:0);
+        stats_.sweep_work=congruent.sweep_work;stats_.sweep_samples=congruent.sweep_samples;
+        stats_.sweep_attempts=congruent.sweep_attempts;stats_.sweep_equivalences=congruent.sweep_equivalences;
         stats_.congruence_equivalences = congruent.equivalences;
         stats_.congruence_and_gates = congruent.and_gates;
         stats_.congruence_work = congruent.work;

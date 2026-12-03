@@ -48,6 +48,8 @@ void usage(std::ostream& os) {
           "  --experimental-walk-cache exact incremental weighted make-break scoring\n"
           "  --experimental-walk-feedback best failed rescue phases as CDCL hints\n"
           "  --experimental-walk-pairs bounded improving two-variable plateau moves\n"
+          "  --experimental-clausal-sweep bounded RUP-certified equivalence sweeping\n"
+          "  --sweep-budget <n> clausal sweep work cap (default: 3000000)\n"
           "  --experimental-walk-progressive monotone violated-constraint activation\n"
           "  --experimental-walk-tick-trigger deterministic BCP-work checkpoint (experimental)\n"
           "  --walk-start-ticks <n> BCP-work trigger threshold (default: 200000000)\n"
@@ -190,6 +192,10 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"walk_pair_moves\": " << s.walk_pair_moves << ",\n"
         << "  \"walk_feedback_writes\": " << s.walk_feedback_writes << ",\n"
         << "  \"walk_hint_unsat\": " << s.walk_hint_unsat << ",\n"
+        << "  \"sweep_work\": " << s.sweep_work << ",\n"
+        << "  \"sweep_samples\": " << s.sweep_samples << ",\n"
+        << "  \"sweep_attempts\": " << s.sweep_attempts << ",\n"
+        << "  \"sweep_equivalences\": " << s.sweep_equivalences << ",\n"
         << "  \"walk_activation_rounds\": " << s.walk_activation_rounds << ",\n"
         << "  \"walk_activated_clauses\": " << s.walk_activated_clauses << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
@@ -273,7 +279,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--sweep-budget" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -286,6 +292,7 @@ int main(int argc, char** argv) {
                 else if (arg == "--reach-minimize-budget") config.reach_minimize_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-budget") config.split_probe_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-start") config.split_probe_start = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--sweep-budget") config.sweep_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-start-ticks") config.walk_start_ticks = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-start-conflicts") config.walk_start_conflicts = integer_option<std::uint64_t>(value, arg);
@@ -312,6 +319,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-walk-cache") { config.local_walk = true; config.walk_cached_scores = true; continue; }
             if (arg == "--experimental-walk-feedback") { config.local_walk = true; config.walk_feedback = true; continue; }
             if (arg == "--experimental-walk-pairs") { config.local_walk = true; config.walk_pair_moves = true; continue; }
+            if (arg == "--experimental-clausal-sweep") { config.clausal_sweep = true; continue; }
             if (arg == "--experimental-walk-progressive") { config.local_walk = true; config.walk_progressive = true; continue; }
             if (arg == "--experimental-walk-tick-trigger") { config.local_walk = true; config.walk_tick_trigger = true; continue; }
             if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
