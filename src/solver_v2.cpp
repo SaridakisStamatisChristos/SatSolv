@@ -132,6 +132,11 @@ void Solver::reset(int variables) {
     literal_epoch_ = 0;
     minimize_scratch_.clear();
     minimize_scratch_.reserve(64);
+    reach_queue_.clear();reach_marks_.clear();reach_epoch_=0;
+    if(config_.reach_minimize&&config_.reach_minimize_budget&&!config_.quotient_reach){
+        reach_marks_.assign(static_cast<std::size_t>(2*variables),0);
+        reach_queue_.reserve(97);
+    }
     deep_stack_.clear();deep_marks_.clear();deep_epoch_=0;
     if(config_.deep_minimize&&config_.deep_minimize_budget){
         deep_marks_.assign(static_cast<std::size_t>(variables)+1,0);deep_stack_.reserve(64);
@@ -841,6 +846,53 @@ bool Solver::deep_redundant(int lit,std::uint64_t& budget){
     return true;
 }
 
+// Structural policy: aggressive minimization is reserved for a quotient
+// whose removed representatives are at least as numerous as the survivors.
+// No filename, truth label, instance hash or historical result enters routing.
+bool Solver::reach_policy_enabled() const noexcept {
+    return config_.reach_minimize&&(!config_.quotient_reach||stats_.quotient_reach_enabled!=0);
+}
+
+void Solver::configure_quotient_reach(){
+    if(!config_.quotient_reach||!config_.reach_minimize||!config_.reach_minimize_budget)return;
+    std::uint64_t removed=0;
+    for(int v=1;v<=nvars_;++v)
+        if(!decision_enabled_[static_cast<std::size_t>(v)])++removed;
+    stats_.quotient_reach_removed_variables=removed;
+    const auto total=static_cast<std::uint64_t>(nvars_);
+    stats_.quotient_reach_enabled=total>0&&removed>0&&removed>=total-removed?1U:0U;
+    if(stats_.quotient_reach_enabled){
+        reach_marks_.assign(static_cast<std::size_t>(2*nvars_),0);
+        reach_queue_.reserve(97);
+    }
+}
+
+// The binary graph gives an explicit unit propagation path. If q
+// implies another retained literal r, C without q is RUP
+// using C and this path. Only complete witnessed paths remove literals.
+bool Solver::reach_redundant(int q,std::uint64_t& budget){
+    ++stats_.reach_minimize_attempts;
+    if(++reach_epoch_==0){std::fill(reach_marks_.begin(),reach_marks_.end(),0);reach_epoch_=1;}
+    reach_queue_.clear();reach_queue_.push_back(q);
+    reach_marks_[static_cast<std::size_t>(lit_index(q))]=reach_epoch_;
+    for(std::size_t head=0;head<reach_queue_.size();++head){
+        const int from=reach_queue_[head];
+        for(const auto& edge:binary_watches_[static_cast<std::size_t>(lit_index(-from))]){
+            if(!budget)return false;
+            --budget;++stats_.reach_minimize_work;
+            if(clauses_[static_cast<std::size_t>(edge.clause)].deleted)continue;
+            const int to=edge.implied;
+            if(to!=q&&literal_marks_[static_cast<std::size_t>(lit_index(to))]==literal_epoch_)
+                return true;
+            const auto idx=static_cast<std::size_t>(lit_index(to));
+            if(reach_marks_[idx]==reach_epoch_)continue;
+            reach_marks_[idx]=reach_epoch_;
+            reach_queue_.push_back(to);
+        }
+    }
+    return false;
+}
+
 void Solver::minimize_clause(std::vector<int>& clause) {
     if (clause.size() <= 2) return;
 
@@ -909,6 +961,19 @@ void Solver::minimize_clause(std::vector<int>& clause) {
                 literal_marks_[static_cast<std::size_t>(lit_index(q))] = 0;
                 ++stats_.binary_literals_removed;
             } else minimize_scratch_[out++] = q;
+        }
+        minimize_scratch_.resize(out);
+    }
+    if(reach_policy_enabled()&&config_.reach_minimize_budget&&
+       stats_.conflicts>=config_.reach_minimize_start&&minimize_scratch_.size()>2){
+        std::uint64_t budget=config_.reach_minimize_budget;
+        std::size_t out=1;
+        for(std::size_t i=1;i<minimize_scratch_.size();++i){
+            const int q=minimize_scratch_[i];
+            if(budget&&reach_redundant(q,budget)){
+                literal_marks_[static_cast<std::size_t>(lit_index(q))]=0;
+                ++stats_.reach_minimize_removed;
+            }else minimize_scratch_[out++]=q;
         }
         minimize_scratch_.resize(out);
     }
@@ -1251,6 +1316,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 if (var(congruent.representatives[static_cast<std::size_t>(v)]) != v) decision_enabled_[static_cast<std::size_t>(v)] = 0;
         }
     }
+    configure_quotient_reach();
     if (config_.short_ssr || config_.implication_strengthen) {
         strengthened = strengthen_short(*input, config_.short_ssr, config_.implication_strengthen,
             config_.strengthen_budget, [this](const std::vector<int>& clause) { log_clause(clause); },
@@ -1352,6 +1418,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             std::vector<int> learnt;
             learnt.reserve(64);
             std::uint64_t walk_poll=0;
+            // Keep at most two prior, deterministic conflict checkpoints.
+            // Compressed quotients retain the v22 single-rescue trajectory.
+            const bool checkpoint_walk=config_.checkpoint_walk&&config_.local_walk&&config_.walk_budget&&
+                !stats_.quotient_reach_enabled&&formula.variables<=1000000&&formula.clauses.size()<=2000000;
+            const auto checkpoint_interval=std::max<std::uint64_t>(1,config_.walk_start_conflicts/8);
+            auto next_checkpoint=checkpoint_interval;
+            std::vector<std::int8_t> recent_walk_phase, earlier_walk_phase;
             std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
 
             while (true) {
@@ -1360,6 +1433,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
+                if(checkpoint_walk&&!stats_.walk_attempts&&stats_.conflicts>=next_checkpoint&&stats_.conflicts<config_.walk_start_conflicts){
+                    earlier_walk_phase.swap(recent_walk_phase);
+                    recent_walk_phase=saved_phase_;
+                    ++stats_.walk_checkpoint_captures;
+                    const auto max=std::numeric_limits<std::uint64_t>::max();
+                    next_checkpoint=checkpoint_interval>max-stats_.conflicts?max:stats_.conflicts+checkpoint_interval;
+                }
                 if(config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
                    (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0)){
                     const auto now=std::chrono::steady_clock::now();
@@ -1371,8 +1451,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         const double slice=config_.time_limit_seconds>0?
                             std::min(12.0,0.20*config_.time_limit_seconds):12.0;
                         const auto deadline=now+std::chrono::duration<double>(slice);
-                        auto walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,
-                            [this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;});
+                        const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
+                        auto walk=checkpoint_walk?
+                            walk_portfolio(formula,saved_phase_,recent_walk_phase,earlier_walk_phase,config_.seed,config_.walk_budget,stop):
+                            walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,stop);
+                        stats_.walk_portfolio_lanes=walk.lanes;stats_.walk_portfolio_winner=walk.winner;
+                        std::vector<std::int8_t>().swap(recent_walk_phase);
+                        std::vector<std::int8_t>().swap(earlier_walk_phase);
                         stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                         stats_.walk_fixed=walk.fixed;

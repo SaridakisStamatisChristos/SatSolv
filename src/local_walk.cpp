@@ -127,7 +127,7 @@ class Walker {
             for(int l:clauses[i]){w.take();if(lit_true(l))++count[i];}
             if(!count[i])add_bad(static_cast<U>(i));
         }
-        w.out.initial_unsat=w.out.best_unsat=bad.size();
+        w.out.initial_unsat=w.out.best_unsat=bad.size();w.out.initialized=true;
     }
     std::int64_t score(Id v){
         std::int64_t delta=0;
@@ -207,9 +207,45 @@ LocalWalkResult walk_model(const Formula& formula,const std::vector<std::int8_t>
                            const std::function<bool()>& interrupted){
     LocalWalkResult out;
     if(!budget||formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000||interrupted())return out;
+    out.lanes=1;
     Work work{out,budget,interrupted};
     try{Walker(formula,phase,work,seed).run();}
     catch(const Stop&){out.found=false;out.model.clear();}
+    if(out.found)out.winner=1;
+    return out;
+}
+
+LocalWalkResult walk_portfolio(const Formula& formula,const std::vector<std::int8_t>& phase,
+                               const std::vector<std::int8_t>& recent,
+                               const std::vector<std::int8_t>& earlier,
+                               std::uint64_t seed,std::uint64_t budget,
+                               const std::function<bool()>& interrupted){
+    if(!budget||interrupted())return {};
+    if(formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000)return {};
+    const std::vector<std::int8_t>* starts[3]={&phase,nullptr,nullptr};
+    std::size_t count=1;
+    if(!recent.empty()&&recent!=phase)starts[count++]=&recent;
+    if(!earlier.empty()&&earlier!=phase&&(count==1||earlier!=*starts[1]))starts[count++]=&earlier;
+    if(count==1)return walk_model(formula,phase,seed,budget,interrupted);
+    LocalWalkResult out;
+    // Primary receives half; distinct alternatives share the remainder.
+    // Carry unused work forward; every lane shares the original deadline.
+    for(std::size_t i=0;i<count;++i){
+        if(out.work>=budget||interrupted())break;
+        const auto remaining=budget-out.work;
+        const auto allocation=i==0?budget/2:remaining/static_cast<std::uint64_t>(count-i);
+        if(!allocation)continue;
+        auto lane=walk_model(formula,*starts[i],seed,allocation,interrupted);
+        out.work+=lane.work;out.flips+=lane.flips;out.lanes+=lane.lanes;
+        if(lane.initialized){
+            if(!out.initialized){out.initial_unsat=lane.initial_unsat;out.best_unsat=lane.best_unsat;out.initialized=true;}
+            else out.best_unsat=std::min(out.best_unsat,lane.best_unsat);
+            out.fixed=lane.fixed;
+        }
+        if(lane.found){
+            out.found=true;out.winner=static_cast<std::uint64_t>(i)+1;out.model=std::move(lane.model);return out;
+        }
+    }
     return out;
 }
 }
