@@ -70,6 +70,14 @@ int main(){
         assert(bad==p.hint_unsat&&p.hint_unsat<p.initial_unsat);
     };
     check_hint(hint_formula,hint);
+    // Force more than one activation batch; all clauses must be checked
+    // before acceptance, not merely the current active relaxation.
+    Formula progressive;progressive.variables=80;
+    for(int v=1;v<=80;v+=2)progressive.clauses.push_back({v,v+1});
+    const std::vector<std::int8_t> all_false(81,0);
+    const auto activated=walk_model(progressive,all_false,1,100000,never,{true,true,true,true,0,true});
+    assert(activated.found&&verify(progressive,activated.model)&&activated.activation_rounds>=2&&activated.activated_clauses==40);
+    check_hint(progressive,activated);
     for(std::uint64_t cap:{0ULL,1ULL,16ULL,128ULL,1000ULL,10000ULL}){
         const auto p=walk_model(hint_formula,{0,0,0,0,0},1,cap,never,{true,true,true,true,0});
         assert(p.work<=cap&&!p.found&&p.model.empty());check_hint(hint_formula,p);
@@ -95,8 +103,8 @@ int main(){
         const auto y=walk_model(f,{},i,16000,never);
         assert(x.work<=16000&&x.found==y.found&&x.model==y.model&&x.work==y.work&&x.flips==y.flips);
         if(x.found){assert(sat&&verify(f,x.model));++found;}else assert(x.model.empty());
-        for(unsigned mode=1;mode<8;++mode){
-            const satsolv::LocalWalkOptions options{(mode&1U)!=0,(mode&2U)!=0,(mode&4U)!=0,(mode&1U)!=0,0};
+        for(unsigned mode=1;mode<16;++mode){
+            const satsolv::LocalWalkOptions options{(mode&1U)!=0,(mode&2U)!=0,(mode&4U)!=0,(mode&1U)!=0,0,(mode&8U)!=0};
             const auto p=walk_model(f,{},i,16000,never,options);
             const auto q=walk_model(f,{},i,16000,never,options);
             assert(p.work<=16000&&p.found==q.found&&p.model==q.model&&p.work==q.work&&p.best_phase==q.best_phase);
@@ -108,6 +116,6 @@ int main(){
         }
     }
     assert(found>0&&found<=sats&&oracle_checks>0);
-    std::cout<<"PASS v26-v28: 8400 option-combination comparisons, "<<oracle_checks<<" independent score recomputations\n";
+    std::cout<<"PASS v26-v28: 18000 option-combination comparisons, "<<oracle_checks<<" independent score recomputations\n";
     std::cout<<"PASS local_walk 1200 exhaustive-truth comparisons; SAT "<<sats<<"; found "<<found<<"; zero false models\n";
 }

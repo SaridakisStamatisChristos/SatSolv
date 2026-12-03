@@ -281,7 +281,16 @@ template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
         --vivify_left_; ++stats_.vivify_work;
         return (stats_.vivify_work & 1023U) != 0U || !timed_out();
     };
+    // Deterministic BCP-work proxy, not a hardware cache-miss counter.
+    // Charge only normal propagation, before the one-shot rescue.
+    const bool account_ticks=config_.walk_tick_trigger&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts;
+    const auto tick=[&](){
+        if constexpr (!Vivifying){
+            if(account_ticks&&stats_.walk_search_ticks!=std::numeric_limits<std::uint64_t>::max())++stats_.walk_search_ticks;
+        }
+    };
     while (qhead_ < trail_.size()) {
+        tick();
         if constexpr (Vivifying) { if (!charge()) return -3; }
         const int p = trail_[qhead_++];
         ++stats_.propagations;
@@ -289,6 +298,7 @@ template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
 
         const auto& binary = binary_watches_[false_index];
         for (const BinaryWatcher& watcher : binary) {
+            tick();
             if constexpr (Vivifying) { if (!charge()) return -3; }
             // Binary clauses are never reduced; the watcher is the implication.
             const int value = read_value(watcher.implied);
@@ -302,6 +312,7 @@ template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
         auto& ws = watches_[false_index];
         std::size_t i = 0;
         while (i < ws.size()) {
+            tick();
             if constexpr (Vivifying) {
                 if (!charge()) return -3;
                 if (ws[i].clause == vivify_ignored_) { ++i; continue; }
@@ -345,6 +356,7 @@ template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
 
             auto try_range = [&](std::size_t begin, std::size_t end) {
                 for (std::size_t k = begin; k < end; ++k) {
+                    tick();
                     if constexpr (Vivifying) { if (!charge()) { exhausted = true; return; } }
                     const int candidate = clause_lit(c, k);
                     if (read_value(candidate) == 0) continue;
@@ -1427,19 +1439,24 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 }
 
                 if(config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
-                   (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0)){
+                   (config_.walk_tick_trigger?stats_.walk_search_ticks>=config_.walk_start_ticks:
+                    (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0))){
                     const auto now=std::chrono::steady_clock::now();
                     const double elapsed=std::chrono::duration<double>(now-start_time_).count();
-                    if(stats_.conflicts>=config_.walk_start_conflicts||
+                    if(config_.walk_tick_trigger||stats_.conflicts>=config_.walk_start_conflicts||
                        (config_.time_limit_seconds>0&&elapsed>=0.75*config_.time_limit_seconds)){
                         ProfileScope lane(*this,ProfilePhase::Heuristics);
                         ++stats_.walk_attempts;
+                        stats_.walk_trigger_ticks=stats_.walk_search_ticks;
+                        stats_.walk_trigger_conflicts=stats_.conflicts;
+                        stats_.walk_trigger_kind=config_.walk_tick_trigger?3U:(stats_.conflicts>=config_.walk_start_conflicts?1U:2U);
                         const double slice=config_.time_limit_seconds>0?
                             std::min(12.0,0.20*config_.time_limit_seconds):12.0;
                         const auto deadline=now+std::chrono::duration<double>(slice);
                         auto walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,
                             [this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;},
-                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback,config_.walk_pair_moves,false,256});
+                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback,config_.walk_pair_moves,false,256,config_.walk_progressive});
+                        stats_.walk_activation_rounds=walk.activation_rounds;stats_.walk_activated_clauses=walk.activated_clauses;
                         stats_.walk_pair_attempts=walk.pair_attempts;stats_.walk_pair_moves=walk.pair_moves;
                         stats_.walk_hint_unsat=walk.hint_unsat;
                         stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;

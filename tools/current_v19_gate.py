@@ -39,7 +39,7 @@ def load_rows(manifest,baseline,directory,commit):
         require(all(len(pins[k])==64 for k in ('drat_trim_sha256','lrat_check_sha256')),'checker pins')
         require((env['solver_seconds'],env['proof_seconds'],env['memory_gib'],env['seed'])==(60,300,4,1),'resource contract')
         require([x['name'] for x in arms]==['candidate','kissat'] and [x['kind'] for x in arms]==['satsolv','kissat'],'arm set')
-        require(arms[0]['source_commit']==commit and arms[1]['source_commit']=='8af8e56f174b778aef3aa45af9f739b2a5f492c2' and [x['flags'] for x in arms]==[flags+['--experimental-quotient-reach','--experimental-walk-cache','--experimental-walk-feedback','--experimental-walk-pairs'],[]] and all(len(x['binary_sha256'])==64 for x in arms),'binary and flag pins')
+        require(arms[0]['source_commit']==commit and arms[1]['source_commit']=='8af8e56f174b778aef3aa45af9f739b2a5f492c2' and [x['flags'] for x in arms]==[flags+['--experimental-quotient-reach','--experimental-walk-cache','--experimental-walk-feedback','--experimental-walk-pairs','--experimental-walk-progressive'],[]] and all(len(x['binary_sha256'])==64 for x in arms),'binary and flag pins')
         cases=expected[i::6]
         require([r['instance'] for r in d['rows']]==[c['name'] for c in cases],'shard order/coverage')
         for r,c in zip(d['rows'],cases):

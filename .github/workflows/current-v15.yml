@@ -1,4 +1,4 @@
-name: Current Core v26-v28 integrated qualification
+name: Current Core R7 staged qualification
 on:
   pull_request:
     paths:
@@ -37,6 +37,7 @@ jobs:
           python3 tools/reach_minimize_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output reach-minimize-certification.json
           python3 tools/quotient_reach_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output quotient-reach-certification.json
           python3 tools/walk_batch_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output walk-batch-certification.json
+          python3 tools/walk_tick_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output walk-tick-certification.json
           python3 tools/sparse_hall_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --cake /tmp/cake_lpr/cake_lpr --output sparse-hall-certification.json
           python3 -c "import json; d=json.load(open('sparse-hall-certification.json')); assert d['status']=='PASS' and len(d['rows'])==128"
       - uses: actions/upload-artifact@v4
@@ -50,6 +51,7 @@ jobs:
             reach-minimize-certification.json
             quotient-reach-certification.json
             walk-batch-certification.json
+            walk-tick-certification.json
           if-no-files-found: warn
   qualification:
     needs: certify
@@ -85,7 +87,7 @@ jobs:
           m=Path('sparse-hall-manifest.json')
           m.write_text(json.dumps({'count':len(cases),'instances':cases}))
           profile=json.load(open('evidence/core-v19-baseline.json'))
-          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']+['--experimental-quotient-reach','--experimental-walk-cache','--experimental-walk-feedback','--experimental-walk-pairs']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']+['--experimental-quotient-reach','--experimental-walk-cache','--experimental-walk-feedback','--experimental-walk-pairs','--experimental-walk-progressive']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
           Path('sparse-hall-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
           PY
       - run: python3 tools/fetch_benchmarks.py --manifest sparse-hall-manifest.json --dest benchmarks/cache
