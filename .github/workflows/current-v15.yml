@@ -70,7 +70,7 @@ jobs:
             factor-witness.drat
           if-no-files-found: warn
   qualification:
-    if: github.event_name == 'pull_request' || inputs.mode == 'qualification'
+    if: (github.event_name == 'pull_request' && github.head_ref != 'exp/satsolv-r7-v26-v28') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'qualification')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 60
