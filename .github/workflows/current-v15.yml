@@ -31,6 +31,7 @@ jobs:
           git -C /tmp/cake_lpr checkout 033aad53d1733bd4b8ca41cf6f1b5fb5d84f8de2
           (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
           python3 tools/current_v19_gate_check.py
+          python3 tools/r7_research_check.py
           python3 tools/sparse_hall_model_audit.py
           python3 tools/local_walk_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output local-walk-certification.json
           python3 tools/split_probe_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output split-probe-certification.json
