@@ -14,6 +14,7 @@ add_library(satsolv_core
     src/parity.cpp
     src/or_collapse.cpp
     src/cardinality.cpp
+    src/structural_resolution.cpp
     src/strengthen.cpp
     src/local_walk.cpp
 )

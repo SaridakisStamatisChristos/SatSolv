@@ -332,6 +332,52 @@ void parity_invariants(){
 }
 }
 int main() {
+    // Independent replay against original clauses, including exact LRAT
+    // parent order. Every derived clause must be RUP with its two parents.
+    const auto never=[](){return false;};
+    std::mt19937 rrng(24024);
+    unsigned certified=0;
+    for(unsigned i=0;i<1000;++i){
+        satsolv::Formula f;f.variables=2+static_cast<int>(rrng()%6U);
+        if(i==0){f.variables=2;f.clauses={{1,2},{1,-2},{-1,2},{-1,-2}};}
+        else for(unsigned j=0,m=rrng()%30U;j<m;++j){
+            C c;for(unsigned k=0,w=1+rrng()%4U;k<w;++k){
+                const int v=1+static_cast<int>(rrng()%static_cast<unsigned>(f.variables));
+                c.push_back(rrng()%2U?v:-v);
+            }
+            f.clauses.push_back(std::move(c));
+        }
+        const auto res=satsolv::refute_resolution(f,300000,never);
+        const auto again=satsolv::refute_resolution(f,300000,never);
+        assert(res.resolution_work<=300000&&res.proof==again.proof&&res.hints==again.hints);
+        if(res.refuted){
+            ++certified;assert(res.resolution_refuted==1&&res.proof.back().empty());
+            auto db=f.clauses;
+            for(std::size_t j=0;j<res.proof.size();++j){
+                std::vector<C> parents;
+                for(int id:res.hints[j]){assert(id>0&&static_cast<std::size_t>(id)<=db.size());parents.push_back(db[static_cast<std::size_t>(id-1)]);}
+                assert(rup(parents,res.proof[j],f.variables));db.push_back(res.proof[j]);
+            }
+            for(unsigned mask=0;mask<(1U<<f.variables);++mask){
+                bool all=true;
+                for(const auto& c:f.clauses){
+                    bool sat=false;for(int l:c)if(((mask>>(sv(l)-1))&1U)==static_cast<unsigned>(l>0))sat=true;
+                    if(!sat){all=false;break;}
+                }
+                assert(!all);
+            }
+        }else assert(res.proof.empty()&&res.hints.empty()&&!res.resolution_refuted);
+        if(i==0)assert(res.refuted&&res.resolution_pivots>=2);
+        for(std::uint64_t cap:{0ULL,1ULL,32ULL}){
+            const auto small=satsolv::refute_resolution(f,cap,never);
+            assert(small.resolution_work<=cap);
+            if(!small.refuted)assert(small.proof.empty()&&small.hints.empty());
+        }
+    }
+    assert(certified>0);
+    const auto stopped=satsolv::refute_resolution(satsolv::Formula{2,{{1,2},{1,-2},{-1,2},{-1,-2}}},300000,[](){return true;});
+    assert(!stopped.refuted&&stopped.proof.empty());
+    std::cout<<"PASS structural resolution: 1000 exhaustive cases, "<<certified<<" replayed refutations\n";
     parity_invariants();
     satsolv::SolverSearchTestAccess::split_probe_invariants();
     satsolv::SolverSearchTestAccess::scores_and_tiers();
