@@ -92,7 +92,7 @@ class Walker {
         const auto remaining=unsatisfied();
         if(remaining>=w.out.best_unsat)return;
         w.out.best_unsat=remaining;
-        if(opt.feedback){
+        if(opt.feedback||opt.repair){
             // Charge the complete copy before publishing a snapshot. A
             // cancellation during a flip leaves the previous snapshot valid.
             w.take(value.size());
@@ -182,6 +182,7 @@ class Walker {
             if(!count[i]){if(opt.progressive)++full_bad;else add_bad(static_cast<U>(i));}
         }
         w.out.initial_unsat=w.out.best_unsat=unsatisfied();
+        if(opt.repair){w.take(value.size());w.out.best_phase.assign(value.begin(),value.end());w.out.hint_unsat=w.out.initial_unsat;}
         if(opt.cached_scores){
             w.take(value.size()+clauses.size());
             cached.assign(value.size(),0);true_xor.assign(clauses.size(),0);
@@ -266,6 +267,15 @@ class Walker {
         }
         return selected;
     }
+    std::uint64_t break_weight(Id v){
+        std::uint64_t breaks=0;
+        for(U edge:occ[v]){
+            w.take();const U c=edge>>1U;
+            if(!frozen[c]&&selected(c)&&count[c]==1&&(edge&1U)==value[v])++breaks;
+        }
+        // Integer exponential distribution, every candidate stays reachable.
+        return std::uint64_t{1}<<(24-std::min<std::uint64_t>(24,breaks));
+    }
     void flip(Id v){
         for(U edge:occ[v]){
             w.take();const U c=edge>>1U;if(frozen[c])continue;
@@ -307,6 +317,7 @@ public:
         if(!normalize()||!propagate_units())return;
         initialize();std::uint64_t stale=0;
         std::vector<Id> candidates;
+        std::vector<std::uint64_t> probabilities;
         while(unsatisfied()){
             if(bad.empty()){
                 if(!opt.progressive)throw std::logic_error("local-walk bad list invariant");
@@ -318,7 +329,12 @@ public:
             Id choice=candidates.front();
             // Focused random walk / weighted make-break, with noise increasing
             // on plateaus. Stable input-independent policy and seeded ties.
-            if(rng.pick(100)<(stale>=1024?45U:20U)){
+            if(opt.probabilistic){
+                probabilities.clear();std::uint64_t sum=0;
+                for(Id v:candidates){w.take();const auto weight_value=break_weight(v);probabilities.push_back(weight_value);sum+=weight_value;}
+                auto draw=rng.draw()%sum;
+                for(Id i=0;i<candidates.size();++i){w.take();if(draw<probabilities[i]){choice=candidates[i];break;}draw-=probabilities[i];}
+            }else if(rng.pick(100)<(stale>=1024?45U:20U)){
                 choice=candidates[rng.pick(candidates.size())];
             }else{
                 auto best=std::numeric_limits<std::int64_t>::max();Id ties=0;
@@ -359,9 +375,16 @@ LocalWalkResult walk_model(const Formula& formula,const std::vector<std::int8_t>
                            const std::function<bool()>& interrupted,LocalWalkOptions options){
     LocalWalkResult out;
     if(!budget||formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000||interrupted())return out;
-    Work work{out,budget,interrupted};
+    const auto walk_budget=options.repair?budget-budget/4:budget;
+    Work work{out,walk_budget,interrupted};
     try{Walker(formula,phase,work,seed,options).run();}
     catch(const Stop&){out.found=false;out.model.clear();}
+    if(options.repair&&!out.found&&!out.best_phase.empty()&&out.work<budget&&!interrupted()){
+        auto repair=repair_model(formula,out.best_phase,budget-out.work,interrupted);
+        out.work+=repair.work;out.repair_work=repair.work;out.repair_attempts=repair.repair_attempts;
+        out.repair_found=repair.repair_found;out.repair_variables=repair.repair_variables;
+        if(repair.found){out.found=true;out.best_unsat=0;out.model=std::move(repair.model);}
+    }
     return out;
 }
 }

@@ -16,6 +16,7 @@ add_library(satsolv_core
     src/cardinality.cpp
     src/strengthen.cpp
     src/local_walk.cpp
+    src/neighborhood_repair.cpp
     src/sweep.cpp
     src/learned_factor.cpp
 )
@@ -168,6 +169,18 @@ if(BUILD_TESTING)
     endif()
   endif()
   add_test(NAME learned_factor COMMAND satsolv_learned_factor_tests)
+  add_executable(satsolv_repair_tests tests/test_repair.cpp)
+  target_link_libraries(satsolv_repair_tests PRIVATE satsolv_core)
+  if(MSVC)
+    target_compile_options(satsolv_repair_tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(satsolv_repair_tests PRIVATE -UNDEBUG)
+    if(SATSOLV_ENABLE_SANITIZERS)
+      target_compile_options(satsolv_repair_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(satsolv_repair_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+  endif()
+  add_test(NAME neighborhood_repair COMMAND satsolv_repair_tests)
 endif()
 
 install(TARGETS satsolv RUNTIME DESTINATION bin)

@@ -45,6 +45,10 @@ void usage(std::ostream& os) {
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
           "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
+          "  --experimental-walk-reduced live irredundant root-constrained snapshot\n"
+          "  --experimental-walk-repair bounded exact neighborhood repair\n"
+          "  --experimental-walk-adaptive four work-scheduled rescue rounds within shared caps\n"
+          "  --experimental-walk-probabilistic probabilistic break-only selection\n"
           "  --experimental-walk-cache exact incremental weighted make-break scoring\n"
           "  --experimental-walk-feedback best failed rescue phases as CDCL hints\n"
           "  --experimental-walk-pairs bounded improving two-variable plateau moves\n"
@@ -207,6 +211,15 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"sweep_samples\": " << s.sweep_samples << ",\n"
         << "  \"sweep_attempts\": " << s.sweep_attempts << ",\n"
         << "  \"sweep_equivalences\": " << s.sweep_equivalences << ",\n"
+        << "  \"walk_reduced_rounds\": " << s.walk_reduced_rounds << ",\n"
+        << "  \"walk_snapshot_work\": " << s.walk_snapshot_work << ",\n"
+        << "  \"walk_original_checks\": " << s.walk_original_checks << ",\n"
+        << "  \"walk_rejected_models\": " << s.walk_rejected_models << ",\n"
+        << "  \"walk_repair_attempts\": " << s.walk_repair_attempts << ",\n"
+        << "  \"walk_repair_work\": " << s.walk_repair_work << ",\n"
+        << "  \"walk_repair_found\": " << s.walk_repair_found << ",\n"
+        << "  \"walk_repair_variables\": " << s.walk_repair_variables << ",\n"
+        << "  \"walk_total_ms\": " << s.walk_total_ms << ",\n"
         << "  \"walk_activation_rounds\": " << s.walk_activation_rounds << ",\n"
         << "  \"walk_activated_clauses\": " << s.walk_activated_clauses << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
@@ -330,6 +343,10 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-walk-reduced") { config.local_walk = true; config.walk_reduced = true; continue; }
+            if (arg == "--experimental-walk-repair") { config.local_walk = true; config.walk_repair = true; continue; }
+            if (arg == "--experimental-walk-adaptive") { config.local_walk = true; config.walk_adaptive = true; continue; }
+            if (arg == "--experimental-walk-probabilistic") { config.local_walk = true; config.walk_probabilistic = true; continue; }
             if (arg == "--experimental-walk-cache") { config.local_walk = true; config.walk_cached_scores = true; continue; }
             if (arg == "--experimental-walk-feedback") { config.local_walk = true; config.walk_feedback = true; continue; }
             if (arg == "--experimental-walk-pairs") { config.local_walk = true; config.walk_pair_moves = true; continue; }

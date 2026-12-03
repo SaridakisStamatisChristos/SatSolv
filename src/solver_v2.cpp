@@ -284,7 +284,7 @@ template<bool Vivifying, bool Fast, bool Cached> int Solver::propagate_impl() {
     };
     // Deterministic BCP-work proxy, not a hardware cache-miss counter.
     // Charge only normal propagation, before the one-shot rescue.
-    const bool account_ticks=config_.walk_tick_trigger&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts;
+    const bool account_ticks=(config_.walk_tick_trigger||config_.walk_adaptive)&&config_.local_walk&&config_.walk_budget&&(!stats_.walk_attempts||(config_.walk_adaptive&&stats_.walk_attempts<4&&stats_.walk_work<config_.walk_budget));
     const auto tick=[&](){
         if constexpr (!Vivifying){
             if(account_ticks&&stats_.walk_search_ticks!=std::numeric_limits<std::uint64_t>::max())++stats_.walk_search_ticks;
@@ -1505,6 +1505,28 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     profile_switch(ProfilePhase::Other);
     SolveOutput output;
     bool original_walk_model=false;
+    // A reduced snapshot is a private SAT-only search problem. Root units
+    // are entailed; non-root CDCL assumptions are deliberately excluded.
+    auto reconstruct_walk=[&](std::vector<int>& model,std::uint64_t& left,const std::function<bool()>& stop){
+        auto charge=[&](std::uint64_t n){if(n>left)return false;left-=n;return !stop();};
+        if(model.size()!=static_cast<std::size_t>(nvars_)||!charge(model.size()))return false;
+        model.resize(static_cast<std::size_t>(bva_input.variables));
+        for(const auto* reduced:{&simplified,&eliminated}){
+            if(!reduced->applied)continue;
+            if(!charge(2*model.size()))return false;
+            for(const auto& e:reduced->eliminations){if(!charge(1))return false;for(const auto& c:e.parents)if(!charge(1+c.size()))return false;}
+            extend_model(model,reduced->eliminations);
+        }
+        if(congruent.applied){if(!charge(2*model.size()))return false;restore_equivalent_model(model,congruent.representatives);}
+        model.resize(static_cast<std::size_t>(formula.variables));
+        ++stats_.walk_original_checks;
+        for(const auto& row:formula.clauses){
+            if(!charge(1+row.size()))return false;
+            bool sat=false;for(int l:row)if(model[static_cast<std::size_t>(var(l)-1)]==l){sat=true;break;}
+            if(!sat)return false;
+        }
+        return !stop();
+    };
     if (root_unsat_) {
         log_empty();
         output.result = SolveResult::Unsat;
@@ -1523,7 +1545,8 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         } else {
             std::vector<int> learnt;
             learnt.reserve(64);
-            std::uint64_t walk_poll=0;
+            std::uint64_t walk_poll=0, next_walk_ticks=config_.walk_start_ticks;
+            double walk_spent=0.0;
             std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
             std::uint64_t next_factor=config_.learned_factor_start;
 
@@ -1533,41 +1556,88 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
-                if(config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
-                   (config_.walk_tick_trigger?stats_.walk_search_ticks>=config_.walk_start_ticks:
+                const bool repeated=config_.walk_adaptive;
+                const bool tick_trigger=config_.walk_tick_trigger||repeated;
+                if(config_.local_walk&&stats_.walk_work<config_.walk_budget&&stats_.walk_attempts<(repeated?4U:1U)&&
+                   (tick_trigger?stats_.walk_search_ticks>=next_walk_ticks:
                     (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0))){
                     const auto now=std::chrono::steady_clock::now();
                     const double elapsed=std::chrono::duration<double>(now-start_time_).count();
-                    if(config_.walk_tick_trigger||stats_.conflicts>=config_.walk_start_conflicts||
+                    if(tick_trigger||stats_.conflicts>=config_.walk_start_conflicts||
                        (config_.time_limit_seconds>0&&elapsed>=0.75*config_.time_limit_seconds)){
                         ProfileScope lane(*this,ProfilePhase::Heuristics);
+                        const auto total_slice=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
+                        if(repeated&&walk_spent>=total_slice){
+                            // Close the schedule without pretending the work cap was spent.
+                            next_walk_ticks=std::numeric_limits<std::uint64_t>::max();
+                        }else{
                         ++stats_.walk_attempts;
                         stats_.walk_trigger_ticks=stats_.walk_search_ticks;
                         stats_.walk_trigger_conflicts=stats_.conflicts;
-                        stats_.walk_trigger_kind=config_.walk_tick_trigger?3U:(stats_.conflicts>=config_.walk_start_conflicts?1U:2U);
-                        const double slice=config_.time_limit_seconds>0?
-                            std::min(12.0,0.20*config_.time_limit_seconds):12.0;
+                        stats_.walk_trigger_kind=tick_trigger?3U:(stats_.conflicts>=config_.walk_start_conflicts?1U:2U);
+                        const auto slots=repeated?5U-stats_.walk_attempts:1U;
+                        const auto remaining=config_.walk_budget-stats_.walk_work;
+                        const auto round_budget=std::max<std::uint64_t>(1,remaining/slots);
+                        const auto slice=repeated?(total_slice-walk_spent)/static_cast<double>(slots):total_slice;
                         const auto deadline=now+std::chrono::duration<double>(slice);
-                        auto walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,
-                            [this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;},
-                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback,config_.walk_pair_moves,false,256,config_.walk_progressive});
-                        stats_.walk_activation_rounds=walk.activation_rounds;stats_.walk_activated_clauses=walk.activated_clauses;
-                        stats_.walk_pair_attempts=walk.pair_attempts;stats_.walk_pair_moves=walk.pair_moves;
+                        const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
+                        Formula reduced;
+                        const Formula* walk_input=&formula;
+                        std::uint64_t snapshot_work=0,check_work=0;
+                        if(config_.walk_reduced&&nvars_<=1000000&&clauses_.size()<=2000000){
+                            // Charge discovery and copying before entering the private walker.
+                            const auto cap=round_budget/4;
+                            auto charge=[&](std::uint64_t n){if(n>cap-snapshot_work)return false;snapshot_work+=n;return !stop();};
+                            reduced.variables=nvars_;bool complete=true;
+                            std::uint64_t lits=0;
+                            for(const auto& c:clauses_){
+                                if(!charge(1)){complete=false;break;}
+                                if(c.deleted||c.learnt)continue;
+                                if(c.size>8000000-lits||!charge(c.size)){complete=false;break;}lits+=c.size;
+                                std::vector<int> row;row.reserve(c.size);bool satisfied=false;
+                                for(std::size_t k=0;k<c.size;++k){
+                                    const int l=clause_lit(c,k);const auto v=static_cast<std::size_t>(var(l));
+                                    if(assigns_[v]>=0&&levels_[v]==0){if(value_lit(l)==1){satisfied=true;break;}}
+                                    else row.push_back(l);
+                                }
+                                if(!satisfied)reduced.clauses.push_back(std::move(row));
+                            }
+                            if(complete)for(int v=1;v<=nvars_;++v){
+                                if(!charge(1)){complete=false;break;}
+                                const auto idx=static_cast<std::size_t>(v);
+                                if(assigns_[idx]>=0&&levels_[idx]==0)reduced.clauses.push_back({assigns_[idx]?v:-v});
+                            }
+                            if(complete){walk_input=&reduced;++stats_.walk_reduced_rounds;}
+                        }
+                        stats_.walk_snapshot_work+=snapshot_work;
+                        auto lane_budget=round_budget-snapshot_work;
+                        // Reserve enough for independent original model checking
+                        // and reconstruction; failure stays a heuristic failure.
+                        if(walk_input==&reduced)lane_budget-=lane_budget/4;
+                        auto walk=walk_model(*walk_input,saved_phase_,repeated?seed_hash(config_.seed+stats_.walk_attempts-1):config_.seed,lane_budget,stop,
+                            LocalWalkOptions{config_.walk_cached_scores,config_.walk_feedback||repeated,config_.walk_pair_moves,false,256,config_.walk_progressive,config_.walk_repair,config_.walk_probabilistic});
+                        if(walk.found&&walk_input==&reduced){
+                            auto left=round_budget-snapshot_work-walk.work;const auto before=left;
+                            if(!reconstruct_walk(walk.model,left,stop)){walk.found=false;walk.model.clear();++stats_.walk_rejected_models;}
+                            check_work=before-left;
+                        }
+                        stats_.walk_activation_rounds+=walk.activation_rounds;stats_.walk_activated_clauses+=walk.activated_clauses;
+                        stats_.walk_pair_attempts+=walk.pair_attempts;stats_.walk_pair_moves+=walk.pair_moves;
+                        stats_.walk_repair_attempts+=walk.repair_attempts;stats_.walk_repair_work+=walk.repair_work;
+                        stats_.walk_repair_found+=walk.repair_found;stats_.walk_repair_variables=walk.repair_variables;
                         stats_.walk_hint_unsat=walk.hint_unsat;
-                        stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
+                        stats_.walk_work+=snapshot_work+walk.work+check_work;stats_.walk_flips+=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                         stats_.walk_fixed=walk.fixed;
                         if(walk.found){
                             stats_.walk_found=1;original_walk_model=true;
-                            output.result=SolveResult::Sat;output.model=std::move(walk.model);break;
+                            output.result=SolveResult::Sat;output.model=std::move(walk.model);
+                            walk_spent+=std::chrono::duration<double>(std::chrono::steady_clock::now()-now).count();
+                            stats_.walk_total_ms=static_cast<std::uint64_t>(walk_spent*1000.0);break;
                         }
-                        // A failed rescue can supply only heuristic polarities,
-                        // never trail assignments, reasons, clauses or models.
-                        // Restrict feedback to enabled, unassigned original
-                        // coordinates; do not overwrite extension variables.
-                        if(config_.walk_feedback&&!timed_out()&&walk.hint_unsat<walk.initial_unsat&&
-                           walk.best_phase.size()==static_cast<std::size_t>(formula.variables)+1){
-                            for(int v=1;v<=formula.variables&&v<=nvars_;++v){
+                        if((config_.walk_feedback||repeated)&&!timed_out()&&walk.hint_unsat<walk.initial_unsat&&
+                           walk.best_phase.size()==static_cast<std::size_t>(walk_input->variables)+1){
+                            for(int v=1;v<=walk_input->variables&&v<=nvars_;++v){
                                 const auto idx=static_cast<std::size_t>(v);
                                 if(assigns_[idx]>=0||!decision_enabled_[idx])continue;
                                 const auto hint=walk.best_phase[idx];
@@ -1576,6 +1646,16 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                                 if(config_.target_phases&&search_active_)target_phase_[idx]=hint;
                                 ++stats_.walk_feedback_writes;
                             }
+                        }
+                        walk_spent+=std::chrono::duration<double>(std::chrono::steady_clock::now()-now).count();
+                        stats_.walk_total_ms=static_cast<std::uint64_t>(walk_spent*1000.0);
+                        if(repeated){
+                            // Geometric separation between lanes. No instance
+                            // names, expected result or benchmark labels used.
+                            const auto max=std::numeric_limits<std::uint64_t>::max();
+                            const auto delta=std::max<std::uint64_t>(1,next_walk_ticks);
+                            next_walk_ticks=delta>max-stats_.walk_search_ticks?max:stats_.walk_search_ticks+delta;
+                        }
                         }
                     }
                 }
