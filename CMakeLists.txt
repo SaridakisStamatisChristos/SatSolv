@@ -17,6 +17,7 @@ add_library(satsolv_core
     src/strengthen.cpp
     src/local_walk.cpp
     src/sweep.cpp
+    src/learned_factor.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
 target_compile_features(satsolv_core PUBLIC cxx_std_20)
@@ -155,6 +156,18 @@ if(BUILD_TESTING)
     endif()
   endif()
   add_test(NAME sweep COMMAND satsolv_sweep_tests)
+  add_executable(satsolv_learned_factor_tests tests/test_learned_factor.cpp)
+  target_link_libraries(satsolv_learned_factor_tests PRIVATE satsolv_core)
+  if(MSVC)
+    target_compile_options(satsolv_learned_factor_tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(satsolv_learned_factor_tests PRIVATE -UNDEBUG)
+    if(SATSOLV_ENABLE_SANITIZERS)
+      target_compile_options(satsolv_learned_factor_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(satsolv_learned_factor_tests PRIVATE -fsanitize=address,undefined)
+    endif()
+  endif()
+  add_test(NAME learned_factor COMMAND satsolv_learned_factor_tests)
 endif()
 
 install(TARGETS satsolv RUNTIME DESTINATION bin)

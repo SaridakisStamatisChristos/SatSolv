@@ -42,6 +42,9 @@ struct SolverConfig {
     bool profile_core = false;
     bool congruence = true;
     bool clausal_sweep=false;
+    bool learned_factor=false, coordinated_probe=false;
+    std::uint64_t learned_factor_budget=1000000, learned_factor_start=100000;
+    std::uint64_t coordinated_probe_budget=2000000;
     std::uint64_t sweep_budget=3000000;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
@@ -117,6 +120,8 @@ struct SolverStats {
     std::uint64_t congruence_and_gates = 0;
     std::uint64_t congruence_work = 0;
     std::uint64_t congruence_rounds = 0;
+    std::uint64_t learned_factor_work=0, learned_factor_rounds=0, learned_factor_extensions=0, learned_factor_removed=0;
+    std::uint64_t coordinated_probe_rounds=0, coordinated_probe_work=0;
     std::uint64_t sweep_work=0, sweep_samples=0, sweep_attempts=0, sweep_equivalences=0;
     std::uint64_t watch_visits = 0;
     std::uint64_t blocker_hits = 0;
@@ -320,6 +325,8 @@ private:
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
     int split_probe_database(std::uint64_t budget);
+    int factor_learned_database(std::uint64_t budget);
+    int coordinated_probe_database(std::uint64_t budget);
     void cancel_until(int level);
     int pick_branch_lit();
     void bump_variable(int variable);

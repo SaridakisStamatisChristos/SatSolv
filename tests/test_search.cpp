@@ -10,6 +10,36 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
+    static void learned_factor_invariants(){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        config.target_phases=true;config.reason_bump=true;config.deep_minimize=true;config.reach_minimize=true;
+        Solver solver(config);solver.reset(12);
+        // All parents are original constraints in this private structural
+        // fixture, also inserted as learned rows to exercise retirement.
+        for(int i=3;i<=10;++i){
+            const std::vector<int> row{1,2,i,11};
+            solver.add_clause(row,false);solver.add_clause(row,true,4);
+        }
+        assert(solver.factor_learned_database(0)==-1&&solver.nvars_==12);
+        assert(solver.factor_learned_database(100000)==-1);
+        assert(solver.nvars_==13&&solver.stats_.learned_factor_extensions==1&&solver.stats_.learned_factor_removed==8);
+        assert(solver.literal_values_.size()==26&&solver.reach_marks_.size()==26&&solver.deep_marks_.size()==14&&solver.target_phase_.size()==14);
+        solver.compact_clause_arena();
+        // Exercise extension-variable propagation and root reason retention.
+        assert(solver.enqueue(-1,-1)&&solver.enqueue(-2,-1));
+        assert(solver.propagate()==-1&&solver.value_lit(-13)==1);
+        assert(solver.reasons_[13]>=0);
+        solver.reset(3);assert(solver.nvars_==3&&solver.stats_.learned_factor_extensions==0);
+    }
+    static void coordinated_probe_invariants(){
+        SolverConfig config;config.fast_core=true;config.literal_cache=true;
+        Solver solver(config);solver.reset(5);
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{1,3},{-2,4},{-3,4},{4,5}})solver.add_clause(c,false);
+        assert(solver.coordinated_probe_database(0)==-1&&solver.stats_.coordinated_probe_rounds==0);
+        const auto result=solver.coordinated_probe_database(100000);
+        assert(result==-1&&solver.value_lit(4)==1&&solver.decision_level()==0&&!solver.probing_);
+        assert(solver.stats_.coordinated_probe_work<=100000&&solver.stats_.coordinated_probe_rounds==1);
+    }
     static std::vector<int> quotient_reach_witness(){
         SolverConfig config;config.reach_minimize=true;config.quotient_reach=true;
         config.reach_minimize_start=0;config.reach_minimize_budget=96;
@@ -378,6 +408,8 @@ void parity_invariants(){
 }
 int main() {
     parity_invariants();
+    satsolv::SolverSearchTestAccess::learned_factor_invariants();
+    satsolv::SolverSearchTestAccess::coordinated_probe_invariants();
     satsolv::SolverSearchTestAccess::split_probe_invariants();
     satsolv::SolverSearchTestAccess::reach_minimize_invariants();
     // Independent RUP replay of the actual native output, without adding the
