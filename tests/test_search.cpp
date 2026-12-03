@@ -75,6 +75,11 @@ struct SolverSearchTestAccess {
         assert(result==-1&&solver.value_lit(4)==1&&solver.decision_level()==0&&!solver.probing_);
         assert(solver.stats_.split_probe_work>0&&solver.stats_.coordinated_probe_work==solver.stats_.probe_work+solver.stats_.vivify_work);
         assert(solver.stats_.coordinated_probe_work<=100000&&solver.stats_.coordinated_probe_rounds==1);
+        solver.reset(3);
+        solver.add_clause({1},false);solver.add_clause({-1,2},false);solver.add_clause({-2,3},false);
+        assert(solver.value_lit(3)<0);
+        assert(solver.coordinated_probe_database(1)==-1&&solver.value_lit(3)==1);
+        assert(solver.stats_.coordinated_probe_work<=1&&solver.decision_level()==0);
     }
     static std::vector<int> quotient_reach_witness(){
         SolverConfig config;config.reach_minimize=true;config.quotient_reach=true;

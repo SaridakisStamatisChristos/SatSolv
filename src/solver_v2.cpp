@@ -735,6 +735,9 @@ int Solver::factor_learned_database(std::uint64_t budget){
 int Solver::coordinated_probe_database(std::uint64_t budget){
     if(decision_level()!=0)throw std::logic_error("coordinated probe requires root");
     if(!budget||timed_out())return timed_out()?-2:-1;
+    // Even when a tiny budget makes the split/probe shares zero, vivification
+    // must not run with a pending root trail.
+    int conflict=propagate();if(conflict!=-1)return conflict;
     ++stats_.coordinated_probe_rounds;
     // split_probe_work is a subset of probe_work, not an additional counter.
     const auto before_probe=stats_.probe_work,before_vivify=stats_.vivify_work;
@@ -743,7 +746,7 @@ int Solver::coordinated_probe_database(std::uint64_t budget){
         return result;
     };
     const auto first=budget/2,second=budget/4,third=budget-first-second;
-    int conflict=split_probe_database(first);if(conflict!=-1)return finish(conflict);
+    conflict=split_probe_database(first);if(conflict!=-1)return finish(conflict);
     conflict=probe_database(second);if(conflict!=-1)return finish(conflict);
     return finish(vivify_database(third));
 }
