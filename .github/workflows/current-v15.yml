@@ -135,7 +135,7 @@ jobs:
       - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['successor_gate'] and d['strict_kissat_numerical_superiority'], 'v26-v28 gain/retention/Kissat gate failed; preserve v19'"
 
   ablation:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'ablation'
+    if: (github.event_name == 'pull_request' && github.head_ref == 'exp/satsolv-r7-v26-v28') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ablation')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 180
