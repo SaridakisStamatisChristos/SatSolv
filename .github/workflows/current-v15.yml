@@ -1,4 +1,4 @@
-name: Current Core v19 qualification
+name: Current Core v25 paired qualification
 on:
   pull_request:
     paths:
@@ -31,9 +31,13 @@ jobs:
           git -C /tmp/cake_lpr checkout 033aad53d1733bd4b8ca41cf6f1b5fb5d84f8de2
           (cd /tmp/cake_lpr && sha256sum -c cake_lpr.sha256 && make)
           python3 tools/current_v19_gate_check.py
+          python3 tools/v25_paired_gate_check.py
           python3 tools/sparse_hall_model_audit.py
           python3 tools/local_walk_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output local-walk-certification.json
           python3 tools/split_probe_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output split-probe-certification.json
+          python3 tools/reach_minimize_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output reach-minimize-certification.json
+          python3 tools/quotient_reach_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output quotient-reach-certification.json
+          python3 tools/deterministic_walk_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output deterministic-walk-certification.json
           python3 tools/sparse_hall_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --cake /tmp/cake_lpr/cake_lpr --output sparse-hall-certification.json
           python3 -c "import json; d=json.load(open('sparse-hall-certification.json')); assert d['status']=='PASS' and len(d['rows'])==128"
       - uses: actions/upload-artifact@v4
@@ -44,24 +48,41 @@ jobs:
             sparse-hall-certification.json
             local-walk-certification.json
             split-probe-certification.json
+            reach-minimize-certification.json
+            quotient-reach-certification.json
+            deterministic-walk-certification.json
           if-no-files-found: warn
   qualification:
     needs: certify
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         shard: [0,1,2,3,4,5]
     env:
       SHARD: ${{ matrix.shard }}
+      QUALIFIED_COMMIT: 6fc20a222624403506035fe04a64a0908da65944
+      QUOTIENT_COMMIT: 1b5fe321df884a8948bf0796f96dd946a70ca9f0
       KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
     steps:
       - uses: actions/checkout@v4
-      - run: |
+        with:
+          fetch-depth: 0
+      - name: Build exact paired solver sources and checkers
+        run: |
           printf '%s  %s\n' 7ef151bdfce7cd0344e27643446f2509823b43432a64292661a6de86ceb26a53 benchmarks/competition_manifest.json | sha256sum -c -
+          git fetch origin "$QUALIFIED_COMMIT" "$QUOTIENT_COMMIT"
+          git worktree add --detach /tmp/satsolv-control "$QUALIFIED_COMMIT"
+          git worktree add --detach /tmp/satsolv-quotient "$QUOTIENT_COMMIT"
+          test "$(git -C /tmp/satsolv-control rev-parse HEAD)" = "$QUALIFIED_COMMIT"
+          test "$(git -C /tmp/satsolv-quotient rev-parse HEAD)" = "$QUOTIENT_COMMIT"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j2
+          cmake -S /tmp/satsolv-control -B /tmp/control-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/control-build -j2
+          cmake -S /tmp/satsolv-quotient -B /tmp/quotient-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/quotient-build -j2
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
@@ -69,26 +90,34 @@ jobs:
           git clone https://github.com/arminbiere/kissat.git /tmp/kissat
           git -C /tmp/kissat checkout "$KISSAT_COMMIT"
           (cd /tmp/kissat && ./configure && make -j2)
-      - name: Pin disjoint frozen shard
+      - name: Pin disjoint frozen shard and four arms
         run: |
           python3 - <<'PY'
           import hashlib,json,os
           from pathlib import Path
           full=json.load(open('benchmarks/competition_manifest.json'))
           cases=full['instances'][int(os.environ['SHARD'])::6]
-          m=Path('sparse-hall-manifest.json')
+          m=Path('paired-manifest.json')
           m.write_text(json.dumps({'count':len(cases),'instances':cases}))
-          profile=json.load(open('evidence/core-v19-baseline.json'))
-          arms=[{'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':profile['flags']},{'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
-          Path('sparse-hall-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
+          flags=json.load(open('evidence/core-v19-baseline.json'))['flags']
+          arms=[
+            {'name':'candidate','kind':'satsolv','binary':str(Path('build/satsolv').resolve()),'source_commit':os.environ['GITHUB_SHA'],'flags':flags+['--experimental-quotient-reach','--experimental-deterministic-walk','--walk-start-conflicts','500000']},
+            {'name':'control','kind':'satsolv','binary':'/tmp/control-build/satsolv','source_commit':os.environ['QUALIFIED_COMMIT'],'flags':flags},
+            {'name':'quotient','kind':'satsolv','binary':'/tmp/quotient-build/satsolv','source_commit':os.environ['QUOTIENT_COMMIT'],'flags':flags+['--experimental-quotient-reach']},
+            {'name':'kissat','kind':'kissat','binary':'/tmp/kissat/build/kissat','source_commit':os.environ['KISSAT_COMMIT'],'flags':[]}]
+          Path('paired-config.json').write_text(json.dumps({'manifest_sha256':hashlib.sha256(m.read_bytes()).hexdigest(),'instance_count':len(cases),'arms':arms}))
           PY
-      - run: python3 tools/fetch_benchmarks.py --manifest sparse-hall-manifest.json --dest benchmarks/cache
-      - run: python3 tools/mixed_campaign.py --manifest sparse-hall-manifest.json --config sparse-hall-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --reference-only --output "sparse-hall-result-$SHARD.json"
+      - run: python3 tools/fetch_benchmarks.py --manifest paired-manifest.json --dest benchmarks/cache
+      - name: Three prespecified sequential paired repetitions
+        run: |
+          for repeat in 0 1 2; do
+            python3 tools/mixed_campaign.py --manifest paired-manifest.json --config paired-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$((SHARD+repeat))" --minimum-solves 0 --output "paired-results/repeat-$repeat/paired-result-$SHARD.json"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sparse-hall-shard-${{ matrix.shard }}
-          path: sparse-hall-result-*.json
+          name: v25-paired-shard-${{ matrix.shard }}
+          path: paired-results/
           if-no-files-found: warn
   aggregate:
     needs: qualification
@@ -97,14 +126,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: sparse-hall-shard-*
-          path: sparse-hall-evidence
+          pattern: v25-paired-shard-*
+          path: paired-evidence
           merge-multiple: true
-      - run: python3 tools/current_v19_gate.py --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --directory sparse-hall-evidence --commit "$GITHUB_SHA" --output sparse-hall-summary.json
+      - run: python3 tools/v25_paired_gate.py --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --directory paired-evidence --commit "$GITHUB_SHA" --output v25-paired-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sparse-hall-aggregate
-          path: sparse-hall-summary.json
+          name: v25-paired-aggregate
+          path: v25-paired-summary.json
           if-no-files-found: warn
-      - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['retention_gate'] and d['strict_kissat_numerical_superiority'], 'v19 baseline retention/superiority failed'"
+      - run: python3 -c "import json; d=json.load(open('v25-paired-summary.json')); assert d['promotion_gate'], 'v25 repeatable paired gain/retention/Kissat gate failed; preserve v19'"

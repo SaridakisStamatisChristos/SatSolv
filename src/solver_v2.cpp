@@ -132,6 +132,11 @@ void Solver::reset(int variables) {
     literal_epoch_ = 0;
     minimize_scratch_.clear();
     minimize_scratch_.reserve(64);
+    reach_queue_.clear();reach_marks_.clear();reach_epoch_=0;
+    if(config_.reach_minimize&&config_.reach_minimize_budget&&!config_.quotient_reach){
+        reach_marks_.assign(static_cast<std::size_t>(2*variables),0);
+        reach_queue_.reserve(97);
+    }
     deep_stack_.clear();deep_marks_.clear();deep_epoch_=0;
     if(config_.deep_minimize&&config_.deep_minimize_budget){
         deep_marks_.assign(static_cast<std::size_t>(variables)+1,0);deep_stack_.reserve(64);
@@ -841,6 +846,53 @@ bool Solver::deep_redundant(int lit,std::uint64_t& budget){
     return true;
 }
 
+// Structural policy: aggressive minimization is reserved for a quotient
+// whose removed representatives are at least as numerous as the survivors.
+// No filename, truth label, instance hash or historical result enters routing.
+bool Solver::reach_policy_enabled() const noexcept {
+    return config_.reach_minimize&&(!config_.quotient_reach||stats_.quotient_reach_enabled!=0);
+}
+
+void Solver::configure_quotient_reach(){
+    if(!config_.quotient_reach||!config_.reach_minimize||!config_.reach_minimize_budget)return;
+    std::uint64_t removed=0;
+    for(int v=1;v<=nvars_;++v)
+        if(!decision_enabled_[static_cast<std::size_t>(v)])++removed;
+    stats_.quotient_reach_removed_variables=removed;
+    const auto total=static_cast<std::uint64_t>(nvars_);
+    stats_.quotient_reach_enabled=total>0&&removed>0&&removed>=total-removed?1U:0U;
+    if(stats_.quotient_reach_enabled){
+        reach_marks_.assign(static_cast<std::size_t>(2*nvars_),0);
+        reach_queue_.reserve(97);
+    }
+}
+
+// The binary graph gives an explicit unit propagation path. If q
+// implies another retained literal r, C without q is RUP
+// using C and this path. Only complete witnessed paths remove literals.
+bool Solver::reach_redundant(int q,std::uint64_t& budget){
+    ++stats_.reach_minimize_attempts;
+    if(++reach_epoch_==0){std::fill(reach_marks_.begin(),reach_marks_.end(),0);reach_epoch_=1;}
+    reach_queue_.clear();reach_queue_.push_back(q);
+    reach_marks_[static_cast<std::size_t>(lit_index(q))]=reach_epoch_;
+    for(std::size_t head=0;head<reach_queue_.size();++head){
+        const int from=reach_queue_[head];
+        for(const auto& edge:binary_watches_[static_cast<std::size_t>(lit_index(-from))]){
+            if(!budget)return false;
+            --budget;++stats_.reach_minimize_work;
+            if(clauses_[static_cast<std::size_t>(edge.clause)].deleted)continue;
+            const int to=edge.implied;
+            if(to!=q&&literal_marks_[static_cast<std::size_t>(lit_index(to))]==literal_epoch_)
+                return true;
+            const auto idx=static_cast<std::size_t>(lit_index(to));
+            if(reach_marks_[idx]==reach_epoch_)continue;
+            reach_marks_[idx]=reach_epoch_;
+            reach_queue_.push_back(to);
+        }
+    }
+    return false;
+}
+
 void Solver::minimize_clause(std::vector<int>& clause) {
     if (clause.size() <= 2) return;
 
@@ -909,6 +961,19 @@ void Solver::minimize_clause(std::vector<int>& clause) {
                 literal_marks_[static_cast<std::size_t>(lit_index(q))] = 0;
                 ++stats_.binary_literals_removed;
             } else minimize_scratch_[out++] = q;
+        }
+        minimize_scratch_.resize(out);
+    }
+    if(reach_policy_enabled()&&config_.reach_minimize_budget&&
+       stats_.conflicts>=config_.reach_minimize_start&&minimize_scratch_.size()>2){
+        std::uint64_t budget=config_.reach_minimize_budget;
+        std::size_t out=1;
+        for(std::size_t i=1;i<minimize_scratch_.size();++i){
+            const int q=minimize_scratch_[i];
+            if(budget&&reach_redundant(q,budget)){
+                literal_marks_[static_cast<std::size_t>(lit_index(q))]=0;
+                ++stats_.reach_minimize_removed;
+            }else minimize_scratch_[out++]=q;
         }
         minimize_scratch_.resize(out);
     }
@@ -1251,6 +1316,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 if (var(congruent.representatives[static_cast<std::size_t>(v)]) != v) decision_enabled_[static_cast<std::size_t>(v)] = 0;
         }
     }
+    configure_quotient_reach();
     if (config_.short_ssr || config_.implication_strengthen) {
         strengthened = strengthen_short(*input, config_.short_ssr, config_.implication_strengthen,
             config_.strengthen_budget, [this](const std::vector<int>& clause) { log_clause(clause); },
@@ -1361,13 +1427,27 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 }
 
                 if(config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
-                   (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0)){
+                   (stats_.conflicts>=config_.walk_start_conflicts||(!config_.deterministic_walk&&(walk_poll++&1023U)==0))){
                     const auto now=std::chrono::steady_clock::now();
                     const double elapsed=std::chrono::duration<double>(now-start_time_).count();
                     if(stats_.conflicts>=config_.walk_start_conflicts||
-                       (config_.time_limit_seconds>0&&elapsed>=0.75*config_.time_limit_seconds)){
+                       (!config_.deterministic_walk&&config_.time_limit_seconds>0&&elapsed>=0.75*config_.time_limit_seconds)){
                         ProfileScope lane(*this,ProfilePhase::Heuristics);
                         ++stats_.walk_attempts;
+                        stats_.walk_trigger_conflicts=stats_.conflicts;
+                        stats_.walk_trigger_kind=stats_.conflicts>=config_.walk_start_conflicts?1U:2U;
+                        stats_.walk_trigger_ms=static_cast<std::uint64_t>(elapsed*1000.0);
+                        // Fingerprint the actual original-coordinate phase vector.
+                        // Unsigned wraparound is intentional; this is telemetry,
+                        // never a selector, seed, proof or equality oracle.
+                        std::uint64_t fingerprint=14695981039346656037ULL;
+                        for(int v=1;v<=formula.variables;++v){
+                            const auto idx=static_cast<std::size_t>(v);
+                            const auto phase=idx<saved_phase_.size()?saved_phase_[idx]:static_cast<std::int8_t>(-1);
+                            fingerprint^=static_cast<std::uint64_t>(static_cast<int>(phase)+1);
+                            fingerprint*=1099511628211ULL;
+                        }
+                        stats_.walk_phase_hash=fingerprint;
                         const double slice=config_.time_limit_seconds>0?
                             std::min(12.0,0.20*config_.time_limit_seconds):12.0;
                         const auto deadline=now+std::chrono::duration<double>(slice);
