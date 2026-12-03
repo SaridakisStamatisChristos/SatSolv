@@ -44,6 +44,17 @@ def main():
                     if s['walk_found']:assert sat
                     reduced+=s['walk_reduced_rounds']
                     rows.append({'case':i,'budget':budget,'mask':mask,'verified':True,'stats':{k:v for k,v in s.items() if k.startswith('walk_')}})
-    assert len(rows)==768 and reduced>0
+        # A nonunit inconsistent cube cannot return a SAT model from repair.
+        # The independent proof checker must accept the eventual CDCL proof.
+        cs=[[v if mask&(1<<(v-1)) else -v for v in range(1,7)] for mask in range(64)]
+        cnf.write_text('p cnf 6 64\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))
+        proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
+        args=['--no-congruence','--experimental-fast-core','--experimental-literal-cache','--experimental-walk-adaptive','--experimental-walk-repair','--experimental-walk-probabilistic','--walk-start-ticks','0','--walk-budget','100000']
+        r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),*args],10,4*1024**3)
+        assert not r['timed_out'] and not r['crashed'] and r['exit_code']==20,r
+        s=json.loads(stats.read_text());ok,d=benchmark.verify_unsat(a.drat_trim.resolve(),cnf,proof,10);assert ok,d
+        assert 2<=s['walk_attempts']<=4 and s['walk_repair_attempts']>0 and s['walk_work']<=100000 and not s['walk_found'],s
+        rows.append({'case':'repeated-unsat-cube','verified':True,'stats':{k:v for k,v in s.items() if k.startswith('walk_')}})
+    assert len(rows)==769 and reduced>0
     a.output.write_text(json.dumps({'status':'PASS','rows':rows},indent=2)+'\n')
 if __name__=='__main__':main()

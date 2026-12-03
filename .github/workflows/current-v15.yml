@@ -1,4 +1,4 @@
-name: Current Core R7 staged qualification
+name: Current Core v36-v40 adaptive hybrid research
 on:
   pull_request:
     paths:
@@ -50,6 +50,7 @@ jobs:
           python3 tools/quotient_reach_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output quotient-reach-certification.json
           python3 tools/walk_batch_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output walk-batch-certification.json
           python3 tools/walk_tick_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output walk-tick-certification.json
+          python3 tools/adaptive_hybrid_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output adaptive-hybrid-certification.json
           python3 tools/sweep_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output sweep-certification.json
           python3 tools/sparse_hall_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --cake /tmp/cake_lpr/cake_lpr --output sparse-hall-certification.json
           python3 -c "import json; d=json.load(open('sparse-hall-certification.json')); assert d['status']=='PASS' and len(d['rows'])==128"
@@ -65,12 +66,13 @@ jobs:
             quotient-reach-certification.json
             walk-batch-certification.json
             walk-tick-certification.json
+            adaptive-hybrid-certification.json
             sweep-certification.json
             factor-witness.cnf
             factor-witness.drat
           if-no-files-found: warn
   qualification:
-    if: (github.event_name == 'pull_request' && github.head_ref != 'exp/satsolv-r7-v26-v28') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'qualification')
+    if: (github.event_name == 'pull_request' && github.head_ref != 'exp/satsolv-r7-v26-v28' && github.head_ref != 'exp/satsolv-v36-v40-adaptive-hybrid') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'qualification')
     needs: certify
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -134,6 +136,67 @@ jobs:
           if-no-files-found: warn
       - run: python3 -c "import json; d=json.load(open('sparse-hall-summary.json')); assert d['successor_gate'] and d['strict_kissat_numerical_superiority'], 'v26-v28 gain/retention/Kissat gate failed; preserve v19'"
 
+  hybrid:
+    if: github.event_name == 'pull_request' && github.head_ref == 'exp/satsolv-v36-v40-adaptive-hybrid'
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+      V22_COMMIT: 1b5fe321df884a8948bf0796f96dd946a70ca9f0
+      R7_COMMIT: d88fcee903cbc1cb73e5ea0fdffd2b72393a834c
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin "$V22_COMMIT" "$R7_COMMIT"
+          git worktree add --detach /tmp/v22 "$V22_COMMIT"
+          git worktree add --detach /tmp/r7 "$R7_COMMIT"
+          test "$(git -C /tmp/v22 rev-parse HEAD)" = "$V22_COMMIT"
+          test "$(git -C /tmp/r7 rev-parse HEAD)" = "$R7_COMMIT"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j2
+          cmake -S /tmp/v22 -B /tmp/v22/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/v22/build --target satsolv -j2
+          cmake -S /tmp/r7 -B /tmp/r7/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/r7/build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - run: python3 tools/adaptive_hybrid_gate.py prepare --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --commit "$GITHUB_SHA" --shard "$SHARD" --binary build/satsolv --v22 /tmp/v22/build/satsolv --r7 /tmp/r7/build/satsolv --kissat /tmp/kissat/build/kissat --shard-manifest hybrid-manifest.json --config hybrid-config.json
+      - run: python3 tools/fetch_benchmarks.py --manifest hybrid-manifest.json --dest benchmarks/cache
+      - run: python3 tools/mixed_campaign.py --manifest hybrid-manifest.json --config hybrid-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --output "hybrid-result-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-shard-${{ matrix.shard }}
+          path: hybrid-result-${{ matrix.shard }}.json
+          if-no-files-found: warn
+  hybrid-aggregate:
+    needs: hybrid
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hybrid-shard-*
+          path: hybrid-evidence
+          merge-multiple: true
+      - run: python3 tools/adaptive_hybrid_gate.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --commit "$GITHUB_SHA" --directory hybrid-evidence --output hybrid-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hybrid-summary
+          path: hybrid-summary.json
+          if-no-files-found: warn
   ablation:
     if: (github.event_name == 'pull_request' && github.head_ref == 'exp/satsolv-r7-v26-v28') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'ablation')
     needs: certify
