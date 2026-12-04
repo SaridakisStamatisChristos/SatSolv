@@ -44,6 +44,12 @@ void usage(std::ostream& os) {
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
+          "  --experimental-specialized-hotpath compile-time telemetry/analysis specialization\n"
+          "  --experimental-walk-tick-trigger deterministic propagation-work checkpoint\n"
+          "  --walk-start-ticks <n> work threshold (default: 200000000)\n"
+          "  --experimental-cover-rescue conflict-feasible covering exchange, half rescue budget\n"
+          "  --experimental-cover-rescue-full conflict-feasible covering exchange, full rescue budget\n"
+          "  --experimental-walk-reduced live root-constrained reduced snapshot\n"
           "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
           "  --walk-budget <n> maximum local-walk work (default: 250000000)\n"
           "  --walk-start-conflicts <n> first conflict trigger (default: 1000000)\n"
@@ -71,6 +77,10 @@ void usage(std::ostream& os) {
           "  --experimental-parity-cardinality certified Hall and clique-coloring refutations\n"
           "  --experimental-parity-sparse-hall opt-in ALO/AMO clique-cover Hall refutations\n"
           "  --experimental-deep-minimize bounded recursive reason-DAG minimization\n"
+          "  --experimental-reach-minimize bounded transitive binary implication minimization\n"
+          "  --experimental-quotient-reach enable reach minimization only on majority-compressed congruence quotients\n"
+          "  --reach-minimize-start <n> first conflict threshold (default: 500000)\n"
+          "  --reach-minimize-budget <n> binary edge visits per conflict (default: 96)\n"
           "  --deep-minimize-budget <n> reason-literal visits per conflict\n"
           "  --parity-budget <n> bounded extraction, algebra and certificate work\n"
           "  --bva-budget <n>    candidate/index work limit (default: 2000000)\n"
@@ -176,6 +186,22 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
+        << "  \"walk_trigger_conflicts\": " << s.walk_trigger_conflicts << ",\n"
+        << "  \"walk_trigger_kind\": " << s.walk_trigger_kind << ",\n"
+        << "  \"cover_eligible\": " << s.cover_eligible << ",\n"
+        << "  \"cover_work\": " << s.cover_work << ",\n"
+        << "  \"cover_moves\": " << s.cover_moves << ",\n"
+        << "  \"cover_evictions\": " << s.cover_evictions << ",\n"
+        << "  \"cover_restarts\": " << s.cover_restarts << ",\n"
+        << "  \"cover_candidates\": " << s.cover_candidates << ",\n"
+        << "  \"cover_found\": " << s.cover_found << ",\n"
+        << "  \"cover_initial_unsat\": " << s.cover_initial_unsat << ",\n"
+        << "  \"cover_best_unsat\": " << s.cover_best_unsat << ",\n"
+        << "  \"walk_reduced_rounds\": " << s.walk_reduced_rounds << ",\n"
+        << "  \"walk_snapshot_work\": " << s.walk_snapshot_work << ",\n"
+        << "  \"walk_original_checks\": " << s.walk_original_checks << ",\n"
+        << "  \"walk_rejected_models\": " << s.walk_rejected_models << ",\n"
         << "  \"walk_attempts\": " << s.walk_attempts << ",\n"
         << "  \"walk_work\": " << s.walk_work << ",\n"
         << "  \"walk_flips\": " << s.walk_flips << ",\n"
@@ -197,6 +223,11 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"probe_work\": " << s.probe_work << ",\n"
         << "  \"probe_attempts\": " << s.probe_attempts << ",\n"
         << "  \"probe_rounds\": " << s.probe_rounds << ",\n"
+        << "  \"quotient_reach_removed_variables\": " << s.quotient_reach_removed_variables << ",\n"
+        << "  \"quotient_reach_enabled\": " << s.quotient_reach_enabled << ",\n"
+        << "  \"reach_minimize_attempts\": " << s.reach_minimize_attempts << ",\n"
+        << "  \"reach_minimize_work\": " << s.reach_minimize_work << ",\n"
+        << "  \"reach_minimize_removed\": " << s.reach_minimize_removed << ",\n"
         << "  \"split_probe_rounds\": " << s.split_probe_rounds << ",\n"
         << "  \"split_probe_work\": " << s.split_probe_work << ",\n"
         << "  \"split_probe_pairs\": " << s.split_probe_pairs << ",\n"
@@ -248,7 +279,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -257,8 +288,11 @@ int main(int argc, char** argv) {
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--eliminate-budget") config.eliminate_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--strengthen-budget") config.strengthen_budget = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--reach-minimize-start") config.reach_minimize_start = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--reach-minimize-budget") config.reach_minimize_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-budget") config.split_probe_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--split-probe-start") config.split_probe_start = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--walk-start-ticks") config.walk_start_ticks = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-start-conflicts") config.walk_start_conflicts = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--deep-minimize-budget") config.deep_minimize_budget = integer_option<std::uint64_t>(value, arg);
@@ -281,6 +315,11 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-specialized-hotpath") { config.specialized_hotpath = true; continue; }
+            if (arg == "--experimental-walk-tick-trigger") { config.local_walk = true; config.walk_tick_trigger = true; continue; }
+            if (arg == "--experimental-cover-rescue") { config.local_walk = true; config.walk_cover = true; continue; }
+            if (arg == "--experimental-cover-rescue-full") { config.local_walk = true; config.walk_cover = true; config.walk_cover_full = true; continue; }
+            if (arg == "--experimental-walk-reduced") { config.local_walk = true; config.walk_reduced = true; continue; }
             if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
             if (arg == "--experimental-reason-bump") { config.reason_bump = true; continue; }
@@ -294,6 +333,8 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-bva-multicenter") { config.experimental_bva = true; config.bva_multicenter = true; continue; }
             if (arg == "--experimental-fast-core") { config.fast_core = true; continue; }
             if (arg == "--experimental-fast-bcp") { config.fast_bcp = true; continue; }
+            if (arg == "--experimental-quotient-reach") { config.reach_minimize = true; config.quotient_reach = true; continue; }
+            if (arg == "--experimental-reach-minimize") { config.reach_minimize = true; continue; }
             if (arg == "--experimental-deep-minimize") { config.deep_minimize = true; continue; }
             if (arg == "--experimental-parity-sparse-hall") { config.parity_sparse_hall = true; config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }
             if (arg == "--experimental-parity-cardinality") { config.parity_cardinality = true; config.parity_refutation = true; config.parity_lrat_output = true; config.parity_compact = true; config.parity_locality = true; continue; }

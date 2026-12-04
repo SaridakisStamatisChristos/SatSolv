@@ -153,7 +153,8 @@ def main():
                         verification['proof_format']='drat'
                 record.update({'kind': arm['kind'], 'result': result, 'verified': verified,
                                'within_solver_budget': not record['timed_out'] and record['elapsed'] <= a.time_limit,
-                               'verification': verification, 'proof_bytes': proof.stat().st_size if proof.exists() else 0})
+                               'verification': verification, 'proof_bytes': proof.stat().st_size if proof.exists() else 0,
+                               'proof_sha256': benchmark.sha256(proof) if proof.exists() else None})
                 row['solvers'][arm['name']] = record
                 failure = validate_record(record, item['expected'])
                 if failure:
