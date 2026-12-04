@@ -31,6 +31,12 @@ int main(){
     for(unsigned i=0;i<8;++i)rollback.clauses.push_back({1,7});
     a=exact_cover(rollback,{0,1,0,0,0,0,0,0},1,100000,false,never,never);
     assert(a.eligible&&a.walk.found&&verifies(rollback,a.walk.model)&&a.backtracks>0);
+    // The damage cone releases 3, but not the indirectly conflicting
+    // selected item 5. Fixing 5 makes the restricted attempt impossible.
+    // The unrestricted retry must drop 5 and recover the real model.
+    Formula release{5,{{1,2},{3,4},{-1,-3},{-2,-3},{-4,-5}}};
+    a=exact_cover(release,{0,0,0,1,0,1},1,100000,true,never,[](){return true;});
+    assert(a.eligible&&a.walk.found&&verifies(release,a.walk.model)&&a.restricted_fixed==1&&a.attempts==2&&!a.restricted_found&&!a.hint_found&&!a.exhausted);
     Formula contradiction{2,{{1},{2},{-1,-2}}};
     a=exact_cover(contradiction,{0,1,1},1,100000,false,never,never);
     assert(a.eligible&&a.exhausted&&!a.walk.found&&a.walk.model.empty());
