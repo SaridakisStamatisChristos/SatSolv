@@ -1484,7 +1484,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                             stats_.cover_candidates=cover.candidates;stats_.cover_found=cover.walk.found;
                             stats_.cover_initial_unsat=cover.walk.initial_unsat;stats_.cover_best_unsat=cover.walk.best_unsat;
                             remaining-=cover.walk.work;
-                            if(cover.walk.found)walk=std::move(cover.walk);
+                            walk=std::move(cover.walk);
                         }
                         if(!walk.found&&remaining&&!stop()){
                             if(!config_.walk_reduced){
@@ -1495,8 +1495,9 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                                 walk=reduced_walk(formula,simplified,eliminated,congruent,stop,
                                     [this,walk_deadline](){return timed_out()||std::chrono::steady_clock::now()>=walk_deadline;},remaining);
                             }
+                            walk.work+=stats_.cover_work;
                         }
-                        stats_.walk_work=stats_.cover_found?walk.work:walk.work+stats_.cover_work;stats_.walk_flips=walk.flips;
+                        stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                         stats_.walk_fixed=walk.fixed;
                         if(walk.found){

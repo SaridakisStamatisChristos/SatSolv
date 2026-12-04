@@ -156,10 +156,10 @@ class Search {
         // All selected conflicting neighbors must be removed, not just
         // one. Each completed state is independent in the conflict graph.
         for(U u:graph[v]){
-            take();if(!selected[u])continue;erase(u);++out.evictions;
+            take();if(!selected[u])continue;erase(u);++out.evictions;++out.walk.flips;
             tabu[u]=out.moves+4+rng.pick(8);
         }
-        insert(v);++out.moves;
+        insert(v);++out.moves;++out.walk.flips;
     }
     bool accept(){
         // Independently verify the original input, not the structural view
