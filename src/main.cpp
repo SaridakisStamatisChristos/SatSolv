@@ -203,6 +203,8 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"exact_restricted_fixed\": " << s.exact_restricted_fixed << ",\n"
         << "  \"exact_hint_work\": " << s.exact_hint_work << ",\n"
         << "  \"exact_hint_best\": " << s.exact_hint_best << ",\n"
+        << "  \"exact_hint_found\": " << s.exact_hint_found << ",\n"
+        << "  \"exact_restricted_found\": " << s.exact_restricted_found << ",\n"
         << "  \"exact_min_uncovered\": " << s.exact_min_uncovered << ",\n"
         << "  \"walk_reduced_rounds\": " << s.walk_reduced_rounds << ",\n"
         << "  \"walk_snapshot_work\": " << s.walk_snapshot_work << ",\n"

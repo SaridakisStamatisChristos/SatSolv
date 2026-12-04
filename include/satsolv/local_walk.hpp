@@ -19,7 +19,7 @@ WalkHintResult walk_model_hint(const Formula&,const std::vector<std::int8_t>&,
     std::uint64_t seed,std::uint64_t budget,const std::function<bool()>& interrupted);
 struct ExactCoverResult {
     LocalWalkResult walk;
-    bool eligible=false, exhausted=false;
+    bool eligible=false, exhausted=false, hint_found=false, restricted_found=false;
     std::uint64_t nodes=0, decisions=0, forced=0, exclusions=0, backtracks=0;
     std::uint64_t attempts=0, candidates=0, restricted_fixed=0, hint_work=0, hint_best=0;
     std::uint64_t min_uncovered=0;

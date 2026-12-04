@@ -1482,6 +1482,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                             stats_.exact_attempts=exact.attempts;stats_.exact_candidates=exact.candidates;
                             stats_.exact_restricted_fixed=exact.restricted_fixed;stats_.exact_hint_work=exact.hint_work;
                             stats_.exact_hint_best=exact.hint_best;stats_.exact_min_uncovered=exact.min_uncovered;
+                            stats_.exact_hint_found=exact.hint_found;stats_.exact_restricted_found=exact.restricted_found;
                             remaining-=exact.walk.work;walk=std::move(exact.walk);
                         }
                         if(!walk.found&&remaining&&!stop()){

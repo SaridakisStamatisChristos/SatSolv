@@ -271,7 +271,7 @@ public:
             out.hint_work=h.walk.work;out.hint_best=h.walk.best_unsat;
             out.walk.work+=h.walk.work;out.walk.flips=h.walk.flips;
             out.walk.initial_unsat=h.walk.initial_unsat;out.walk.best_unsat=h.walk.best_unsat;out.walk.fixed=h.walk.fixed;
-            if(h.walk.found){out.walk.found=true;out.walk.model=std::move(h.walk.model);return;}
+            if(h.walk.found){out.hint_found=true;out.min_uncovered=0;out.walk.found=true;out.walk.model=std::move(h.walk.model);return;}
             if(h.phase.size()==n+1)hint=std::move(h.phase);
         }
         if(hint.empty()){take(std::min<Id>(phase.size(),n+1));hint.assign(phase.begin(),phase.begin()+static_cast<std::ptrdiff_t>(std::min<Id>(phase.size(),n+1)));}
@@ -281,7 +281,7 @@ public:
             limit=out.walk.work+(budget-out.walk.work)/2;
             try{
                 const auto fixed=neighborhood();out.restricted_fixed=fixed.size();
-                if(!fixed.empty()&&attempt(fixed))return;
+                if(!fixed.empty()&&attempt(fixed)){out.restricted_found=true;return;}
             }catch(const Stop&){}
             limit=budget;
             if(stop())return;

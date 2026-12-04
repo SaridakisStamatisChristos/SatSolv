@@ -24,6 +24,13 @@ int main(){
     for(auto& row:witness.clauses)for(int& l:row)l=-l;
     a=exact_cover(witness,{0,0,1,1,1},1,100000,false,never,never);
     assert(a.eligible&&a.walk.found&&verifies(witness,a.walk.model));
+    // Selecting 1 leaves two forced mutually incompatible items, but
+    // neither row is initially wiped out. Extra covered rows make 1
+    // attractive, forcing real backtracking rather than support pruning.
+    Formula rollback{7,{{1,2},{3,4},{5,6},{-1,-3},{-1,-5},{-4,-6}}};
+    for(unsigned i=0;i<8;++i)rollback.clauses.push_back({1,7});
+    a=exact_cover(rollback,{0,1,0,0,0,0,0,0},1,100000,false,never,never);
+    assert(a.eligible&&a.walk.found&&verifies(rollback,a.walk.model)&&a.backtracks>0);
     Formula contradiction{2,{{1},{2},{-1,-2}}};
     a=exact_cover(contradiction,{0,1,1},1,100000,false,never,never);
     assert(a.eligible&&a.exhausted&&!a.walk.found&&a.walk.model.empty());
@@ -56,7 +63,8 @@ int main(){
         assert(x.eligible&&x.walk.work<=1000000&&x.walk.work==y.walk.work&&x.walk.model==y.walk.model&&x.exhausted==y.exhausted);
         assert(x.walk.found==sat&&x.exhausted==!sat);
         if(sat){assert(verifies(f,x.walk.model));++sat_count;}else{assert(x.walk.model.empty());++unsat_count;}
-        if(x.backtracks)++backtracked;if(x.exclusions)++exclusions;
+        if(x.backtracks)++backtracked;
+        if(x.exclusions)++exclusions;
         if(i<96){
             const auto g=exact_cover(f,phase,i,50000,true,never,never);
             assert(g.walk.work<=50000&&g.hint_work<=g.walk.work);
@@ -64,7 +72,7 @@ int main(){
             if(g.exhausted)assert(!sat);
         }
     }
-    assert(sat_count&&unsat_count&&exclusions&&backtracked);
+    assert(sat_count&&unsat_count); // Dedicated witnesses require both mechanisms to fire.
     std::cout<<"PASS 1200 exhaustive exact-cover truth fixtures; SAT="<<sat_count<<" UNSAT="<<unsat_count
         <<" backtracked="<<backtracked<<" excluded="<<exclusions<<"; 96 guided checks\n";
 }

@@ -141,6 +141,7 @@ struct SolverStats {
     std::uint64_t exact_eligible=0, exact_work=0, exact_found=0, exact_exhausted=0;
     std::uint64_t exact_nodes=0, exact_decisions=0, exact_forced=0, exact_exclusions=0, exact_backtracks=0;
     std::uint64_t exact_attempts=0, exact_candidates=0, exact_restricted_fixed=0, exact_hint_work=0, exact_hint_best=0, exact_min_uncovered=0;
+    std::uint64_t exact_hint_found=0, exact_restricted_found=0;
     std::uint64_t walk_reduced_rounds=0, walk_snapshot_work=0, walk_original_checks=0, walk_rejected_models=0;
     std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
     std::uint64_t target_captures = 0;
