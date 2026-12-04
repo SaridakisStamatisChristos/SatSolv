@@ -37,11 +37,12 @@ struct Random {
     Id pick(Id n){return static_cast<Id>(draw()%n);}
 };
 Id var(int l){return static_cast<Id>(l<0?-static_cast<std::int64_t>(l):l);}
-class Walker {
+template<bool Hint> class Walker {
     const Formula& original;
     const std::vector<std::int8_t>& phase;
     Work& w;
     Random rng;
+    std::vector<std::int8_t>* hint;
     std::vector<std::vector<int>> clauses;
     std::vector<std::vector<U>> occ; // (clause ID << 1) | positive
     std::vector<std::int8_t> fixed;
@@ -128,6 +129,7 @@ class Walker {
             if(!count[i])add_bad(static_cast<U>(i));
         }
         w.out.initial_unsat=w.out.best_unsat=bad.size();
+        if constexpr(Hint){w.take(value.size());hint->assign(value.begin(),value.end());}
     }
     std::int64_t score(Id v){
         std::int64_t delta=0;
@@ -165,8 +167,8 @@ class Walker {
         w.out.model=std::move(model);w.out.found=true;return true;
     }
 public:
-    Walker(const Formula& f,const std::vector<std::int8_t>& p,Work& work,std::uint64_t seed):
-        original(f),phase(p),w(work),rng{seed}{}
+    Walker(const Formula& f,const std::vector<std::int8_t>& p,Work& work,std::uint64_t seed,std::vector<std::int8_t>* best=nullptr):
+        original(f),phase(p),w(work),rng{seed},hint(best){}
     void run(){
         if(!normalize()||!propagate_units())return;
         initialize();std::uint64_t stale=0;
@@ -189,7 +191,10 @@ public:
                 }
             }
             flip(choice);
-            if(bad.size()<w.out.best_unsat){w.out.best_unsat=bad.size();stale=0;}
+            if(bad.size()<w.out.best_unsat){
+                if constexpr(Hint){w.take(value.size());hint->assign(value.begin(),value.end());}
+                w.out.best_unsat=bad.size();stale=0;
+            }
             else ++stale;
             if(!bad.empty()&&stale&&stale%128==0){
                 for(U id:bad){w.take();if(weight[id]<1024)++weight[id];}
@@ -208,8 +213,17 @@ LocalWalkResult walk_model(const Formula& formula,const std::vector<std::int8_t>
     LocalWalkResult out;
     if(!budget||formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000||interrupted())return out;
     Work work{out,budget,interrupted};
-    try{Walker(formula,phase,work,seed).run();}
+    try{Walker<false>(formula,phase,work,seed).run();}
     catch(const Stop&){out.found=false;out.model.clear();}
+    return out;
+}
+WalkHintResult walk_model_hint(const Formula& formula,const std::vector<std::int8_t>& phase,
+    std::uint64_t seed,std::uint64_t budget,const std::function<bool()>& interrupted){
+    WalkHintResult out;
+    if(!budget||formula.variables<0||formula.variables>1000000||formula.clauses.size()>2000000||interrupted())return out;
+    Work work{out.walk,budget,interrupted};
+    try{Walker<true>(formula,phase,work,seed,&out.phase).run();}
+    catch(const Stop&){out.walk.found=false;out.walk.model.clear();}
     return out;
 }
 }

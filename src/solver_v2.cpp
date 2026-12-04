@@ -1471,13 +1471,28 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         const auto deadline=now+std::chrono::duration<double>(slice);
                         const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
                         LocalWalkResult walk;
-                        if(!config_.walk_reduced){
-                            // Original v22 local search unchanged.
-                            walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,stop);
-                        }else{
-                            const auto walk_deadline=now+std::chrono::duration<double>(0.9*slice);
-                            walk=reduced_walk(formula,simplified,eliminated,congruent,stop,
-                                [this,walk_deadline](){return timed_out()||std::chrono::steady_clock::now()>=walk_deadline;});
+                        std::uint64_t remaining=config_.walk_budget;
+                        if(config_.walk_exact_cover){
+                            const auto hint_deadline=now+std::chrono::duration<double>(0.45*slice);
+                            auto exact=exact_cover(formula,saved_phase_,config_.seed,remaining,config_.walk_exact_guided,stop,
+                                [this,hint_deadline](){return timed_out()||std::chrono::steady_clock::now()>=hint_deadline;});
+                            stats_.exact_eligible=exact.eligible;stats_.exact_found=exact.walk.found;stats_.exact_exhausted=exact.exhausted;
+                            stats_.exact_work=exact.walk.work;stats_.exact_nodes=exact.nodes;stats_.exact_decisions=exact.decisions;
+                            stats_.exact_forced=exact.forced;stats_.exact_exclusions=exact.exclusions;stats_.exact_backtracks=exact.backtracks;
+                            stats_.exact_attempts=exact.attempts;stats_.exact_candidates=exact.candidates;
+                            stats_.exact_restricted_fixed=exact.restricted_fixed;stats_.exact_hint_work=exact.hint_work;
+                            stats_.exact_hint_best=exact.hint_best;stats_.exact_min_uncovered=exact.min_uncovered;
+                            remaining-=exact.walk.work;walk=std::move(exact.walk);
+                        }
+                        if(!walk.found&&remaining&&!stop()){
+                            if(!config_.walk_reduced){
+                                walk=walk_model(formula,saved_phase_,config_.seed,remaining,stop);
+                            }else{
+                                const auto walk_deadline=now+std::chrono::duration<double>(0.9*slice);
+                                walk=reduced_walk(formula,simplified,eliminated,congruent,stop,
+                                    [this,walk_deadline](){return timed_out()||std::chrono::steady_clock::now()>=walk_deadline;},remaining);
+                            }
+                            walk.work+=stats_.exact_work;
                         }
                         stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;

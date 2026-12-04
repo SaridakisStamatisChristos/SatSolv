@@ -47,6 +47,8 @@ void usage(std::ostream& os) {
           "  --experimental-specialized-hotpath compile-time telemetry/analysis specialization\n"
           "  --experimental-walk-tick-trigger deterministic propagation-work checkpoint\n"
           "  --walk-start-ticks <n> work threshold (default: 200000000)\n"
+          "  --experimental-exact-cover bounded exact covering/conflict feasibility search\n"
+          "  --experimental-exact-cover-guided best-phase guided exact repair with relaxed assumptions\n"
           "  --experimental-walk-reduced live root-constrained reduced snapshot\n"
           "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
           "  --walk-budget <n> maximum local-walk work (default: 250000000)\n"
@@ -187,6 +189,21 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
         << "  \"walk_trigger_conflicts\": " << s.walk_trigger_conflicts << ",\n"
         << "  \"walk_trigger_kind\": " << s.walk_trigger_kind << ",\n"
+        << "  \"exact_eligible\": " << s.exact_eligible << ",\n"
+        << "  \"exact_work\": " << s.exact_work << ",\n"
+        << "  \"exact_found\": " << s.exact_found << ",\n"
+        << "  \"exact_exhausted\": " << s.exact_exhausted << ",\n"
+        << "  \"exact_nodes\": " << s.exact_nodes << ",\n"
+        << "  \"exact_decisions\": " << s.exact_decisions << ",\n"
+        << "  \"exact_forced\": " << s.exact_forced << ",\n"
+        << "  \"exact_exclusions\": " << s.exact_exclusions << ",\n"
+        << "  \"exact_backtracks\": " << s.exact_backtracks << ",\n"
+        << "  \"exact_attempts\": " << s.exact_attempts << ",\n"
+        << "  \"exact_candidates\": " << s.exact_candidates << ",\n"
+        << "  \"exact_restricted_fixed\": " << s.exact_restricted_fixed << ",\n"
+        << "  \"exact_hint_work\": " << s.exact_hint_work << ",\n"
+        << "  \"exact_hint_best\": " << s.exact_hint_best << ",\n"
+        << "  \"exact_min_uncovered\": " << s.exact_min_uncovered << ",\n"
         << "  \"walk_reduced_rounds\": " << s.walk_reduced_rounds << ",\n"
         << "  \"walk_snapshot_work\": " << s.walk_snapshot_work << ",\n"
         << "  \"walk_original_checks\": " << s.walk_original_checks << ",\n"
@@ -306,6 +323,8 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
             if (arg == "--experimental-specialized-hotpath") { config.specialized_hotpath = true; continue; }
             if (arg == "--experimental-walk-tick-trigger") { config.local_walk = true; config.walk_tick_trigger = true; continue; }
+            if (arg == "--experimental-exact-cover") { config.local_walk = true; config.walk_exact_cover = true; continue; }
+            if (arg == "--experimental-exact-cover-guided") { config.local_walk = true; config.walk_exact_cover = true; config.walk_exact_guided = true; continue; }
             if (arg == "--experimental-walk-reduced") { config.local_walk = true; config.walk_reduced = true; continue; }
             if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
