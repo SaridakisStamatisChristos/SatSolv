@@ -19,6 +19,8 @@
 
 namespace satsolv {
 
+struct LocalWalkResult;
+
 enum class SolveResult { Sat, Unsat, Unknown };
 enum class ProfilePhase : std::size_t {
     Setup, Propagation, Analysis, Backtrack, Reduction, Compaction,
@@ -70,7 +72,14 @@ struct SolverConfig {
     bool parity_cardinality = false;
     bool parity_sparse_hall = false;
     bool deep_minimize = false;
+    bool reach_minimize = false;
+    bool quotient_reach = false;
+    std::uint64_t reach_minimize_start = 500000;
+    std::uint64_t reach_minimize_budget = 96;
     bool local_walk = false;
+    bool specialized_hotpath=false, walk_tick_trigger=false, walk_reduced=false;
+    bool walk_exact_cover=false, walk_exact_guided=false;
+    std::uint64_t walk_start_ticks=200000000;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;
     std::uint64_t deep_minimize_budget = 2048;
@@ -128,6 +137,12 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
+    std::uint64_t walk_search_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
+    std::uint64_t exact_eligible=0, exact_work=0, exact_found=0, exact_exhausted=0;
+    std::uint64_t exact_nodes=0, exact_decisions=0, exact_forced=0, exact_exclusions=0, exact_backtracks=0;
+    std::uint64_t exact_attempts=0, exact_candidates=0, exact_restricted_fixed=0, exact_hint_work=0, exact_hint_best=0, exact_min_uncovered=0;
+    std::uint64_t exact_hint_found=0, exact_restricted_found=0;
+    std::uint64_t walk_reduced_rounds=0, walk_snapshot_work=0, walk_original_checks=0, walk_rejected_models=0;
     std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
     std::uint64_t target_captures = 0;
     std::uint64_t target_phase_writes = 0;
@@ -148,6 +163,8 @@ struct SolverStats {
     std::uint64_t bva_clauses_removed = 0;
     std::uint64_t bva_literals_saved = 0;
     std::uint64_t parity_work=0, parity_equations=0, parity_dependency_rows=0, parity_extensions=0, parity_refuted=0, parity_proof_clauses=0;
+    std::uint64_t quotient_reach_removed_variables=0, quotient_reach_enabled=0;
+    std::uint64_t reach_minimize_attempts=0, reach_minimize_work=0, reach_minimize_removed=0;
     std::uint64_t deep_minimize_work=0, deep_minimize_attempts=0, deep_minimize_removed=0;
     bool proof_is_lrat=false;
     std::uint64_t parity_collapsed_pairs=0, parity_collapsed_clauses=0;
@@ -245,6 +262,12 @@ private:
     std::vector<std::uint64_t> literal_marks_;
     std::uint64_t literal_epoch_ = 0;
     std::vector<int> minimize_scratch_;
+    std::vector<int> reach_queue_;
+    std::vector<std::uint64_t> reach_marks_;
+    std::uint64_t reach_epoch_=0;
+    bool reach_redundant(int lit,std::uint64_t& budget);
+    bool reach_policy_enabled() const noexcept;
+    void configure_quotient_reach();
     std::vector<int> deep_stack_;
     std::vector<std::uint64_t> deep_marks_;
     std::uint64_t deep_epoch_=0;
@@ -293,9 +316,11 @@ private:
     int add_clause(const std::vector<int>& lits, bool learnt, int lbd = 0);
     bool enqueue(int lit, int reason);
     void enqueue_unassigned(int lit, int reason);
+    LocalWalkResult reduced_walk(const Formula&,const SimplifyResult&,const SimplifyResult&,const CongruenceResult&,
+                                 const std::function<bool()>&,const std::function<bool()>&,std::uint64_t budget);
     int propagate();
     int propagate_budgeted();
-    template<bool Vivifying, bool Fast = false, bool Cached = false> int propagate_impl();
+    template<bool Vivifying, bool Fast = false, bool Cached = false, bool CountTicks = false, bool NoTelemetry = false> int propagate_impl();
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
     int split_probe_database(std::uint64_t budget);
@@ -305,6 +330,7 @@ private:
     void decay_activities();
     void rescale_activities();
     void analyze(int conflict_clause, std::vector<int>& learnt, int& backtrack);
+    template<bool Extras> void analyze_impl(int conflict_clause, std::vector<int>& learnt, int& backtrack);
     int compute_lbd(const std::vector<int>& clause);
     int compute_antecedent_lbd(const Clause& clause, int implied_variable);
     bool protected_clause(const Clause& clause) const noexcept;
