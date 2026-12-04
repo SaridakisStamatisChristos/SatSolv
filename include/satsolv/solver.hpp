@@ -19,6 +19,8 @@
 
 namespace satsolv {
 
+struct LocalWalkResult;
+
 enum class SolveResult { Sat, Unsat, Unknown };
 enum class ProfilePhase : std::size_t {
     Setup, Propagation, Analysis, Backtrack, Reduction, Compaction,
@@ -309,6 +311,8 @@ private:
     int add_clause(const std::vector<int>& lits, bool learnt, int lbd = 0);
     bool enqueue(int lit, int reason);
     void enqueue_unassigned(int lit, int reason);
+    LocalWalkResult reduced_walk(const Formula&,const SimplifyResult&,const SimplifyResult&,const CongruenceResult&,
+                                 const std::function<bool()>&,const std::function<bool()>&);
     int propagate();
     int propagate_budgeted();
     template<bool Vivifying, bool Fast = false, bool Cached = false, bool CountTicks = false, bool NoTelemetry = false> int propagate_impl();

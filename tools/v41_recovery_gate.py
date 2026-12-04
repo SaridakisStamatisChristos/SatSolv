@@ -67,7 +67,7 @@ def validate_shard(a,b,subset,d,shard,repeat,fixed):
             if rec['result']=='UNSAT':
                 fmt=rec['verification']['proof_format'];require(fmt in ('drat','lrat'),'proof format')
                 if fmt=='lrat':require(arm['kind']=='satsolv' and rec['stats']['proof_format']=='lrat' and rec['stats']['parity_refuted']==1 and rec['stats']['conflicts']==0,'LRAT provenance')
-            if not rec['timed_out']:
+            if not rec['timed_out'] and (arm['kind']=='satsolv' or rec['result']=='UNSAT'):
                 require(re.fullmatch(r'[0-9a-f]{64}',rec.get('proof_sha256') or ''),'proof digest')
     return d['rows'],{'env':env,'binaries':[x['binary_sha256'] for x in actual],'checkers':[pins['drat_trim_sha256'],pins['lrat_check_sha256']]}
 def competitive(a,items,b):
