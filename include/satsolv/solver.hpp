@@ -78,6 +78,7 @@ struct SolverConfig {
     std::uint64_t reach_minimize_budget = 96;
     bool local_walk = false;
     bool specialized_hotpath=false, walk_tick_trigger=false, walk_reduced=false;
+    bool walk_cover=false, walk_cover_full=false;
     std::uint64_t walk_start_ticks=200000000;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;
@@ -137,6 +138,8 @@ struct SolverStats {
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
     std::uint64_t walk_search_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
+    std::uint64_t cover_eligible=0, cover_work=0, cover_moves=0, cover_evictions=0, cover_restarts=0, cover_candidates=0;
+    std::uint64_t cover_found=0, cover_initial_unsat=0, cover_best_unsat=0;
     std::uint64_t walk_reduced_rounds=0, walk_snapshot_work=0, walk_original_checks=0, walk_rejected_models=0;
     std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
     std::uint64_t target_captures = 0;
@@ -312,7 +315,7 @@ private:
     bool enqueue(int lit, int reason);
     void enqueue_unassigned(int lit, int reason);
     LocalWalkResult reduced_walk(const Formula&,const SimplifyResult&,const SimplifyResult&,const CongruenceResult&,
-                                 const std::function<bool()>&,const std::function<bool()>&);
+                                 const std::function<bool()>&,const std::function<bool()>&,std::uint64_t budget);
     int propagate();
     int propagate_budgeted();
     template<bool Vivifying, bool Fast = false, bool Cached = false, bool CountTicks = false, bool NoTelemetry = false> int propagate_impl();

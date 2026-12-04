@@ -6,12 +6,12 @@ namespace satsolv {
 // out of Solver::solve's search loop in the ordinary non-LTO build.
 LocalWalkResult Solver::reduced_walk(const Formula& formula,const SimplifyResult& simplified,
     const SimplifyResult& eliminated,const CongruenceResult& congruent,
-    const std::function<bool()>& stop,const std::function<bool()>& walk_stop){
+    const std::function<bool()>& stop,const std::function<bool()>& walk_stop,std::uint64_t budget){
     LocalWalkResult walk;
     // Private live irredundant snapshot, preserving
     // signed representative and elimination coordinates.
     Formula reduced;reduced.variables=nvars_;
-    const auto cap=config_.walk_budget/4;
+    const auto cap=budget/4;
     auto charge=[&](std::uint64_t n){if(n>cap-stats_.walk_snapshot_work)return false;stats_.walk_snapshot_work+=n;return !stop();};
     bool complete=nvars_<=1000000&&clauses_.size()<=2000000;
     std::uint64_t lits=0;
@@ -32,7 +32,7 @@ LocalWalkResult Solver::reduced_walk(const Formula& formula,const SimplifyResult
         const auto idx=static_cast<std::size_t>(v);
         if(assigns_[idx]>=0&&levels_[idx]==0)reduced.clauses.push_back({assigns_[idx]?v:-v});
     }
-    const auto remaining=config_.walk_budget-stats_.walk_snapshot_work;
+    const auto remaining=budget-stats_.walk_snapshot_work;
     if(!complete){
         walk=walk_model(formula,saved_phase_,config_.seed,remaining,stop);
     }else{

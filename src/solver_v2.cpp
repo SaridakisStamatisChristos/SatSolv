@@ -1471,15 +1471,32 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         const auto deadline=now+std::chrono::duration<double>(slice);
                         const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
                         LocalWalkResult walk;
-                        if(!config_.walk_reduced){
-                            // Original v22 local search unchanged.
-                            walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,stop);
-                        }else{
-                            const auto walk_deadline=now+std::chrono::duration<double>(0.9*slice);
-                            walk=reduced_walk(formula,simplified,eliminated,congruent,stop,
-                                [this,walk_deadline](){return timed_out()||std::chrono::steady_clock::now()>=walk_deadline;});
+                        std::uint64_t remaining=config_.walk_budget;
+                        if(config_.walk_cover){
+                            const auto share=config_.walk_cover_full?1.0:0.5;
+                            const auto cap=config_.walk_cover_full?remaining:remaining/2;
+                            const auto cover_deadline=now+std::chrono::duration<double>(share*slice);
+                            auto cover=cover_walk(formula,saved_phase_,config_.seed,cap,
+                                [this,cover_deadline](){return timed_out()||std::chrono::steady_clock::now()>=cover_deadline;});
+                            stats_.cover_eligible=cover.eligible;
+                            stats_.cover_work=cover.walk.work;stats_.cover_moves=cover.moves;
+                            stats_.cover_evictions=cover.evictions;stats_.cover_restarts=cover.restarts;
+                            stats_.cover_candidates=cover.candidates;stats_.cover_found=cover.walk.found;
+                            stats_.cover_initial_unsat=cover.walk.initial_unsat;stats_.cover_best_unsat=cover.walk.best_unsat;
+                            remaining-=cover.walk.work;
+                            if(cover.walk.found)walk=std::move(cover.walk);
                         }
-                        stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
+                        if(!walk.found&&remaining&&!stop()){
+                            if(!config_.walk_reduced){
+                                // Original v22 local search unchanged.
+                                walk=walk_model(formula,saved_phase_,config_.seed,remaining,stop);
+                            }else{
+                                const auto walk_deadline=now+std::chrono::duration<double>(0.9*slice);
+                                walk=reduced_walk(formula,simplified,eliminated,congruent,stop,
+                                    [this,walk_deadline](){return timed_out()||std::chrono::steady_clock::now()>=walk_deadline;},remaining);
+                            }
+                        }
+                        stats_.walk_work=stats_.cover_found?walk.work:walk.work+stats_.cover_work;stats_.walk_flips=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                         stats_.walk_fixed=walk.fixed;
                         if(walk.found){

@@ -47,6 +47,8 @@ void usage(std::ostream& os) {
           "  --experimental-specialized-hotpath compile-time telemetry/analysis specialization\n"
           "  --experimental-walk-tick-trigger deterministic propagation-work checkpoint\n"
           "  --walk-start-ticks <n> work threshold (default: 200000000)\n"
+          "  --experimental-cover-rescue conflict-feasible covering exchange, half rescue budget\n"
+          "  --experimental-cover-rescue-full conflict-feasible covering exchange, full rescue budget\n"
           "  --experimental-walk-reduced live root-constrained reduced snapshot\n"
           "  --experimental-local-walk bounded SAT-only warm-start rescue lane\n"
           "  --walk-budget <n> maximum local-walk work (default: 250000000)\n"
@@ -187,6 +189,15 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
         << "  \"walk_trigger_conflicts\": " << s.walk_trigger_conflicts << ",\n"
         << "  \"walk_trigger_kind\": " << s.walk_trigger_kind << ",\n"
+        << "  \"cover_eligible\": " << s.cover_eligible << ",\n"
+        << "  \"cover_work\": " << s.cover_work << ",\n"
+        << "  \"cover_moves\": " << s.cover_moves << ",\n"
+        << "  \"cover_evictions\": " << s.cover_evictions << ",\n"
+        << "  \"cover_restarts\": " << s.cover_restarts << ",\n"
+        << "  \"cover_candidates\": " << s.cover_candidates << ",\n"
+        << "  \"cover_found\": " << s.cover_found << ",\n"
+        << "  \"cover_initial_unsat\": " << s.cover_initial_unsat << ",\n"
+        << "  \"cover_best_unsat\": " << s.cover_best_unsat << ",\n"
         << "  \"walk_reduced_rounds\": " << s.walk_reduced_rounds << ",\n"
         << "  \"walk_snapshot_work\": " << s.walk_snapshot_work << ",\n"
         << "  \"walk_original_checks\": " << s.walk_original_checks << ",\n"
@@ -306,6 +317,8 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
             if (arg == "--experimental-specialized-hotpath") { config.specialized_hotpath = true; continue; }
             if (arg == "--experimental-walk-tick-trigger") { config.local_walk = true; config.walk_tick_trigger = true; continue; }
+            if (arg == "--experimental-cover-rescue") { config.local_walk = true; config.walk_cover = true; continue; }
+            if (arg == "--experimental-cover-rescue-full") { config.local_walk = true; config.walk_cover = true; config.walk_cover_full = true; continue; }
             if (arg == "--experimental-walk-reduced") { config.local_walk = true; config.walk_reduced = true; continue; }
             if (arg == "--experimental-local-walk") { config.local_walk = true; continue; }
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
