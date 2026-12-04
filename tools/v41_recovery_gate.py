@@ -39,9 +39,9 @@ def prepare(a):
     base=b['flags']+['--experimental-quotient-reach']
     write(a.config,{'manifest_sha256':sha(a.shard_manifest),'instance_count':len(items),
         'arms':arms(base,a.commit,str(a.binary.resolve()),str(a.v22.resolve()),str(a.kissat.resolve()) if a.kissat else '',a.fixed)})
-def validate_shard(a,b,subset,d,shard,repeat,fixed):
+def validate_shard(a,b,subset,d,shard,repeat,fixed,arm_builder=arms):
     pins=d['pins'];env=d['environment'];actual=pins['config']['arms']
-    expected=arms(b['flags']+['--experimental-quotient-reach'],a.commit,fixed=fixed)
+    expected=arm_builder(b['flags']+['--experimental-quotient-reach'],a.commit,fixed=fixed)
     names=[x['name'] for x in expected]
     require(d['certification']['passed'] and not d['certification']['violations'],'certification')
     require(pins['harness_commit']==a.commit and pins['proof_contract']=='explicit-mixed-v1','harness')
