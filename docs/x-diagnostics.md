@@ -1,0 +1,5 @@
+# X diagnostic successor to exact initial screen
+
+The initial singleton screen at 32170ca5d990bd43468564a710b2d10b04a85203 remains immutable while executing. This diagnostic branch adds an opt-in progress stream and targeted proof-certified activation tests, not another competitive configuration. Progress records are observational, not final results. Every complete record has monotonic counters; a killed process may leave missing or truncated evidence. No timeout is counted as a solve.
+
+Pressure formula: pigeonhole(9,8), independently checked DRAT. Exercise the full adaptive controller, utility reduction and zero-yield probe backoff. Compare exact proof bytes and discrete trajectories with and without progress instrumentation. Feedback formula: inconsistent two-variable core plus independent negative phase pairs; the persistent walk can improve but cannot find a valid model. Require actual feedback and independently verified UNSAT. External deadline: larger pigeonhole, require a timeout and at least one complete progress checkpoint. No production default changes. No performance claim from diagnostic runs. All tests are pending at authoring.

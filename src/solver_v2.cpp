@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <iostream>
 #include <stdexcept>
 
 namespace satsolv {
@@ -1463,6 +1464,16 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             const double x_time_cap=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
             if(config_.x_cooperate && config_.local_walk && config_.walk_budget)x_walk.emplace(formula,config_.seed);
             std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
+            // Fixed conflict checkpoints are intentionally diagnostic-only.
+            // A killed process leaves complete earlier lines, not a fabricated final state.
+            auto progress=[&](const char* event){
+                if(!config_.x_progress)return;
+                std::cerr << "X_PROGRESS " << event << ' ' << stats_.conflicts << ' ' << stats_.decisions << ' '
+                    << stats_.propagations << ' ' << stats_.restarts << ' ' << stats_.walk_attempts << ' '
+                    << stats_.walk_work << ' ' << stats_.x_feedback << ' ' << stats_.x_mode_switches << ' '
+                    << stats_.x_probe_backoffs << ' ' << stats_.proof_bytes << '\n';
+            };
+            if(config_.x_progress)progress("enter");
 
             while (true) {
                 if (timed_out()) {
@@ -1479,6 +1490,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     const auto deadline=now+std::chrono::duration<double>(std::min(x_time_cap-x_walk_seconds,x_time_cap/8));
                     const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
                     ++stats_.walk_attempts;stats_.walk_trigger_kind=4;stats_.walk_trigger_conflicts=stats_.conflicts;
+                    if(config_.x_progress)progress("walk-enter");
                     // Reserve a small part of this burst for a possible phase handoff.
                     const auto reserve=std::min<std::uint64_t>(burst/8,static_cast<std::uint64_t>(formula.variables)+1);
                     auto walk=x_walk->advance(saved_phase_,cap-reserve,stop);
@@ -1491,6 +1503,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     stats_.walk_work=x_walk->work();stats_.walk_flips=walk.flips;
                     stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                     x_walk_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-now).count();
+                    if(config_.x_progress)progress("walk-exit");
                     const auto spacing=32768ULL;const auto limit=std::numeric_limits<std::uint64_t>::max();
                     x_next_walk=stats_.conflicts>limit-spacing?limit:stats_.conflicts+spacing;
                     if(walk.found){stats_.walk_found=1;original_walk_model=true;output.result=SolveResult::Sat;output.model=std::move(walk.model);break;}
@@ -1506,6 +1519,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         ++stats_.walk_attempts;
                         stats_.walk_trigger_conflicts=stats_.conflicts;
                         stats_.walk_trigger_kind=config_.walk_tick_trigger?3U:(stats_.conflicts>=config_.walk_start_conflicts?1U:2U);
+                        if(config_.x_progress)progress("walk-enter");
                         const double slice=config_.time_limit_seconds>0?
                             std::min(12.0,0.20*config_.time_limit_seconds):12.0;
                         const auto deadline=now+std::chrono::duration<double>(slice);
@@ -1522,6 +1536,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         stats_.walk_work=walk.work;stats_.walk_flips=walk.flips;
                         stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                         stats_.walk_fixed=walk.fixed;
+                        if(config_.x_progress)progress("walk-exit");
                         if(walk.found){
                             stats_.walk_found=1;original_walk_model=true;
                             output.result=SolveResult::Sat;output.model=std::move(walk.model);break;
@@ -1539,6 +1554,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 if (conflict >= 0) {
                     ++stats_.conflicts;
                     ++conflicts_since_restart_;
+                    if(config_.x_progress && (stats_.conflicts&8191ULL)==0)progress("conflict");
                     if (decision_level() == 0) {
                         log_empty();
                         output.result = SolveResult::Unsat;

@@ -44,6 +44,7 @@ void usage(std::ostream& os) {
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
+          "  --experimental-x-progress diagnostic stderr progress checkpoints\n"
           "  --experimental-x-restarts adaptive LBD and stable restarts\n"
           "  --experimental-x-branch mode-dependent EVSIDS and phase policy\n"
           "  --experimental-x-cooperate persistent bounded CDCL/local search\n"
@@ -315,6 +316,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-x-progress") { config.x_progress = true; continue; }
             if (arg == "--experimental-x-restarts") { config.x_restarts = true; continue; }
             if (arg == "--experimental-x-branch") { config.x_branch = true; continue; }
             if (arg == "--experimental-x-cooperate") { config.x_cooperate = true; config.local_walk = true; continue; }
