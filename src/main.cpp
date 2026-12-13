@@ -44,6 +44,11 @@ void usage(std::ostream& os) {
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
+          "  --experimental-x-restarts adaptive LBD and stable restarts\n"
+          "  --experimental-x-branch mode-dependent EVSIDS and phase policy\n"
+          "  --experimental-x-cooperate persistent bounded CDCL/local search\n"
+          "  --experimental-x-retention utility-per-cost learned clause ranking\n"
+          "  --experimental-x-inprocess yield-adaptive split probe backoff\n"
           "  --experimental-specialized-hotpath compile-time telemetry/analysis specialization\n"
           "  --experimental-walk-tick-trigger deterministic propagation-work checkpoint\n"
           "  --walk-start-ticks <n> work threshold (default: 200000000)\n"
@@ -184,6 +189,12 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"x_mode_switches\": " << s.x_mode_switches << ",\n"
+        << "  \"x_stable_conflicts\": " << s.x_stable_conflicts << ",\n"
+        << "  \"x_feedback\": " << s.x_feedback << ",\n"
+        << "  \"x_feedback_variables\": " << s.x_feedback_variables << ",\n"
+        << "  \"x_probe_backoffs\": " << s.x_probe_backoffs << ",\n"
+        << "  \"x_utility_reductions\": " << s.x_utility_reductions << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
         << "  \"walk_trigger_conflicts\": " << s.walk_trigger_conflicts << ",\n"
         << "  \"walk_trigger_kind\": " << s.walk_trigger_kind << ",\n"
@@ -304,6 +315,11 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-dynamic-lbd") { config.dynamic_lbd = true; continue; }
             if (arg == "--experimental-fixed-lbd-tier") { config.fixed_lbd_tier = true; continue; }
             if (arg == "--experimental-rank-lbd") { config.rank_lbd = true; continue; }
+            if (arg == "--experimental-x-restarts") { config.x_restarts = true; continue; }
+            if (arg == "--experimental-x-branch") { config.x_branch = true; continue; }
+            if (arg == "--experimental-x-cooperate") { config.x_cooperate = true; config.local_walk = true; continue; }
+            if (arg == "--experimental-x-retention") { config.x_retention = true; continue; }
+            if (arg == "--experimental-x-inprocess") { config.x_inprocess = true; continue; }
             if (arg == "--experimental-specialized-hotpath") { config.specialized_hotpath = true; continue; }
             if (arg == "--experimental-walk-tick-trigger") { config.local_walk = true; config.walk_tick_trigger = true; continue; }
             if (arg == "--experimental-walk-reduced") { config.local_walk = true; config.walk_reduced = true; continue; }

@@ -5,6 +5,7 @@
 #include "satsolv/simplifier.hpp"
 #include "satsolv/congruence.hpp"
 #include "satsolv/strengthen.hpp"
+#include "satsolv/adaptive_search.hpp"
 
 #include <chrono>
 #include <array>
@@ -78,6 +79,7 @@ struct SolverConfig {
     std::uint64_t reach_minimize_budget = 96;
     bool local_walk = false;
     bool specialized_hotpath=false, walk_tick_trigger=false, walk_reduced=false;
+    bool x_restarts=false, x_branch=false, x_cooperate=false, x_retention=false, x_inprocess=false;
     std::uint64_t walk_start_ticks=200000000;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;
@@ -136,6 +138,7 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
+    std::uint64_t x_mode_switches=0, x_stable_conflicts=0, x_feedback=0, x_feedback_variables=0, x_probe_backoffs=0, x_utility_reductions=0;
     std::uint64_t walk_search_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
     std::uint64_t walk_reduced_rounds=0, walk_snapshot_work=0, walk_original_checks=0, walk_rejected_models=0;
     std::uint64_t walk_attempts=0, walk_work=0, walk_flips=0, walk_initial_unsat=0, walk_best_unsat=0, walk_fixed=0, walk_found=0;
@@ -218,6 +221,7 @@ private:
     };
 
     SolverConfig config_;
+    AdaptiveSearch x_search_;
     SolverStats stats_{};
     int nvars_ = 0;
     std::vector<Clause> clauses_;

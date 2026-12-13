@@ -2,6 +2,7 @@
 #include "satsolv/bva.hpp"
 #include "satsolv/parity.hpp"
 #include "satsolv/local_walk.hpp"
+#include "satsolv/persistent_walk.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -87,6 +88,7 @@ void Solver::profile_switch(ProfilePhase phase) noexcept {
 void Solver::reset(int variables) {
     nvars_ = variables;
     stats_ = {};
+    x_search_ = {};
     profile_phase_ = ProfilePhase::Setup;
     if (config_.profile_core) profile_last_ = std::chrono::steady_clock::now();
     clauses_.clear();
@@ -702,7 +704,7 @@ int Solver::pick_branch_lit() {
     while (!order_heap_.empty()) {
         const int v = order_heap_.pop();
         if (assigns_[static_cast<std::size_t>(v)] != -1 || decision_enabled_[static_cast<std::size_t>(v)] == 0) continue;
-        if (config_.target_phases && search_active_ && target_phase_[static_cast<std::size_t>(v)] >= 0) {
+        if (config_.target_phases && search_active_ && (!config_.x_branch || x_search_.stable()) && target_phase_[static_cast<std::size_t>(v)] >= 0) {
             ++stats_.target_decisions;
             return target_phase_[static_cast<std::size_t>(v)] != 0 ? v : -v;
         }
@@ -810,7 +812,7 @@ void Solver::bump_variable(int variable) {
 }
 
 void Solver::decay_activities() {
-    var_inc_ /= config_.var_decay;
+    var_inc_ /= config_.x_branch ? x_search_.decay() : config_.var_decay;
     clause_inc_ /= config_.clause_decay;
     if (clause_inc_ > 1e100) {
         for (int cid : learnt_ids_) clauses_[static_cast<std::size_t>(cid)].activity *= 1e-100;
@@ -1154,9 +1156,17 @@ void Solver::reduce_database() {
     stats_.peak_protected_clauses = std::max(stats_.peak_protected_clauses, protected_count);
     stats_.peak_protected_literals = std::max(stats_.peak_protected_literals, protected_literals);
     stats_.peak_birth_protected_clauses = std::max(stats_.peak_birth_protected_clauses, birth_count);
+    if(config_.x_retention) ++stats_.x_utility_reductions;
     const auto worse = [this](int a, int b) {
         const Clause& ca = clauses_[static_cast<std::size_t>(a)];
         const Clause& cb = clauses_[static_cast<std::size_t>(b)];
+        if(config_.x_retention){
+            // Resolution participation per literal/LBD cost; still delete only
+            // eligible unlocked clauses and retain the original proof path.
+            const double ua=ca.activity/(static_cast<double>(ca.size)*(1.0+ca.lbd));
+            const double ub=cb.activity/(static_cast<double>(cb.size)*(1.0+cb.lbd));
+            if(ua!=ub)return ua<ub;
+        }
         if (ca.lbd != cb.lbd) return ca.lbd > cb.lbd;
         if (ca.activity != cb.activity) return ca.activity < cb.activity;
         if (ca.size != cb.size) return ca.size > cb.size;
@@ -1447,6 +1457,11 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             std::vector<int> learnt;
             learnt.reserve(64);
             std::uint64_t walk_poll=0;
+            std::optional<PersistentWalk> x_walk;
+            std::uint64_t x_next_walk=std::min<std::uint64_t>(8192,config_.walk_start_conflicts), x_revision=0;
+            double x_walk_seconds=0.0;
+            const double x_time_cap=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
+            if(config_.x_cooperate && config_.local_walk && config_.walk_budget)x_walk.emplace(formula,config_.seed);
             std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
 
             while (true) {
@@ -1455,7 +1470,30 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
-                if(config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
+                if(x_walk && !x_walk->finished() && stats_.walk_attempts<8 && stats_.conflicts>=x_next_walk && x_walk_seconds<x_time_cap && x_walk->work()<config_.walk_budget){
+                    ProfileScope lane(*this,ProfilePhase::Heuristics);
+                    const auto now=std::chrono::steady_clock::now();
+                    const auto remaining=config_.walk_budget-x_walk->work();
+                    const auto burst=std::min(remaining,std::max<std::uint64_t>(1,config_.walk_budget/8));
+                    const auto cap=x_walk->work()+burst;
+                    const auto deadline=now+std::chrono::duration<double>(std::min(x_time_cap-x_walk_seconds,x_time_cap/8));
+                    const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
+                    ++stats_.walk_attempts;stats_.walk_trigger_kind=4;stats_.walk_trigger_conflicts=stats_.conflicts;
+                    auto walk=x_walk->advance(saved_phase_,cap,stop);
+                    if(!walk.found && !stop() && x_walk->revision()>x_revision && walk.best_unsat<=walk.initial_unsat/2 && x_walk->charge_feedback(cap)){
+                        const auto& hint=x_walk->hint();
+                        const auto end=std::min(hint.size(),saved_phase_.size());
+                        for(std::size_t v=1;v<end;++v)if(decision_enabled_[v] && saved_phase_[v]!=hint[v]){saved_phase_[v]=hint[v];++stats_.x_feedback_variables;}
+                        x_revision=x_walk->revision();++stats_.x_feedback;
+                    }
+                    stats_.walk_work=x_walk->work();stats_.walk_flips=walk.flips;
+                    stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
+                    x_walk_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-now).count();
+                    const auto spacing=32768ULL;const auto limit=std::numeric_limits<std::uint64_t>::max();
+                    x_next_walk=stats_.conflicts>limit-spacing?limit:stats_.conflicts+spacing;
+                    if(walk.found){stats_.walk_found=1;original_walk_model=true;output.result=SolveResult::Sat;output.model=std::move(walk.model);break;}
+                }
+                if(!config_.x_cooperate&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
                    (config_.walk_tick_trigger?stats_.walk_search_ticks>=config_.walk_start_ticks:
                     (stats_.conflicts>=config_.walk_start_conflicts||(walk_poll++&1023U)==0))){
                     const auto now=std::chrono::steady_clock::now();
@@ -1509,6 +1547,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     if (!search_active_) maybe_activate_search();
                     analyze(conflict, learnt, backtrack);
                     const int lbd = compute_lbd(learnt);
+                    if(config_.x_restarts||config_.x_branch){
+                        x_search_.observe(lbd,trail_.size());
+                        if(x_search_.stable())++stats_.x_stable_conflicts;
+                    }
                     ++stats_.birth_lbd_histogram[static_cast<std::size_t>(std::min(15, lbd))];
                     log_clause(learnt);
                     cancel_until(backtrack);
@@ -1531,9 +1573,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     }
 
                     if (stats_.conflicts % static_cast<std::uint64_t>(config_.reduce_interval) == 0U) reduce_database();
-                    if (conflicts_since_restart_ >= next_restart_) {
+                    if (config_.x_restarts ? x_search_.restart_due(conflicts_since_restart_,next_restart_) : conflicts_since_restart_ >= next_restart_) {
                         cancel_until(0);
                         ++stats_.restarts;
+                        if((config_.x_restarts||config_.x_branch)&&x_search_.restarted())++stats_.x_mode_switches;
                         ++restart_index_;
                         conflicts_since_restart_ = 0;
                         next_restart_ = static_cast<std::uint64_t>(config_.restart_base) * luby(restart_index_);
@@ -1541,7 +1584,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                             const auto max=std::numeric_limits<std::uint64_t>::max();
                             const auto step=std::max<std::uint64_t>(1,next_split);
                             next_split=step>max-stats_.conflicts?max:stats_.conflicts+step;
+                            const auto before=stats_.split_probe_units+stats_.split_probe_binaries;
                             conflict=split_probe_database(config_.split_probe_budget);
+                            if(config_.x_inprocess && stats_.split_probe_units+stats_.split_probe_binaries==before){
+                                const auto gap=next_split-stats_.conflicts;
+                                next_split=gap>max-next_split?max:next_split+gap;
+                                ++stats_.x_probe_backoffs;
+                            }
                             if(conflict==-2){output.result=SolveResult::Unknown;break;}
                             if(conflict>=0){log_empty();output.result=SolveResult::Unsat;break;}
                         }

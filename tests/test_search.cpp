@@ -377,6 +377,18 @@ void parity_invariants(){
 }
 }
 int main() {
+    {
+        satsolv::AdaptiveSearch x;
+        assert(!x.stable()&&!x.restart_due(63,100));
+        for(int i=0;i<2048;++i)x.observe(3,10);
+        assert(x.restart_due(1024,100)&&x.restarted()&&x.stable());
+        assert(!x.restart_due(511,100)&&x.restart_due(512,100));
+        for(int i=0;i<8192;++i)x.observe(3,10);
+        assert(x.restarted()&&!x.stable());
+        x={};for(int i=0;i<256;++i)x.observe(2,10);
+        for(int i=0;i<32;++i)x.observe(32,10);
+        assert(x.restart_due(64,100));
+    }
     parity_invariants();
     satsolv::SolverSearchTestAccess::split_probe_invariants();
     satsolv::SolverSearchTestAccess::reach_minimize_invariants();

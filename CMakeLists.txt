@@ -17,6 +17,7 @@ add_library(satsolv_core
     src/strengthen.cpp
     src/local_walk.cpp
     src/v41_reduced_walk.cpp
+    src/persistent_walk.cpp
 )
 target_include_directories(satsolv_core PUBLIC include)
 target_compile_features(satsolv_core PUBLIC cxx_std_20)
