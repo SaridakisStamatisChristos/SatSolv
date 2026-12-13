@@ -106,6 +106,7 @@ struct SolverConfig {
 
 struct SolverStats {
     double solve_seconds = 0.0;
+    std::uint64_t compact_path=0, compact_input_clauses=0, compact_input_literals=0, compact_storage_bytes=0, compact_lucky_attempts=0, compact_lucky_success=0;
     std::array<std::uint64_t, static_cast<std::size_t>(ProfilePhase::Count)> profile_ns{};
     std::uint64_t profile_clock_switches = 0;
     std::uint64_t conflicts = 0;

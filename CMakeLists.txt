@@ -6,6 +6,7 @@ option(SATSOLV_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
 
 add_library(satsolv_core
     src/parser.cpp
+    src/compact_solver.cpp
     src/solver_v2.cpp
     src/simplifier.cpp
     src/eliminate.cpp

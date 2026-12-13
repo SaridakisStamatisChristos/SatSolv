@@ -1,5 +1,6 @@
 #include "satsolv/parser.hpp"
 #include "satsolv/solver.hpp"
+#include "satsolv/compact_solver.hpp"
 
 #include <chrono>
 #include <charconv>
@@ -37,6 +38,7 @@ void usage(std::ostream& os) {
           "  --seed <u64>         deterministic tie/phase seed (default: 1)\n"
           "  --reduce-interval <n> learned-clause reduction interval (default: 2000)\n"
           "  --time-limit <sec>   wall-clock limit; 0 means unlimited\n"
+          "  --experimental-x-compact use packed native CDCL (only seed/time/proof/stats options)\n"
           "  --no-congruence      ablate SCC/AND-gate congruence\n"
           "  --experimental-watched-vivify enable bounded watched vivification\n"
           "  --experimental-eliminate enable clause-non-growing bounded resolution\n"
@@ -196,6 +198,12 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"x_feedback\": " << s.x_feedback << ",\n"
         << "  \"x_feedback_variables\": " << s.x_feedback_variables << ",\n"
         << "  \"x_probe_backoffs\": " << s.x_probe_backoffs << ",\n"
+        << "  \"compact_path\": " << s.compact_path << ",\n"
+        << "  \"compact_input_clauses\": " << s.compact_input_clauses << ",\n"
+        << "  \"compact_input_literals\": " << s.compact_input_literals << ",\n"
+        << "  \"compact_storage_bytes\": " << s.compact_storage_bytes << ",\n"
+        << "  \"compact_lucky_attempts\": " << s.compact_lucky_attempts << ",\n"
+        << "  \"compact_lucky_success\": " << s.compact_lucky_success << ",\n"
         << "  \"x_decision_triggers\": " << s.x_decision_triggers << ",\n"
         << "  \"x_utility_reductions\": " << s.x_utility_reductions << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
@@ -276,12 +284,14 @@ int main(int argc, char** argv) {
         std::optional<std::filesystem::path> proof;
         std::optional<std::filesystem::path> stats_json;
         satsolv::SolverConfig config;
-        bool show_stats = false;
+        bool show_stats = false, compact = false, compact_incompatible = false;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
+            if (arg == "--experimental-x-compact") { compact = true; continue; }
+            if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats") compact_incompatible=true;
             if (arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
@@ -368,12 +378,16 @@ int main(int argc, char** argv) {
         }
         if (input.empty()) throw std::invalid_argument("missing CNF input path");
 
-        const auto parse_start = std::chrono::steady_clock::now();
-        const satsolv::Formula formula = satsolv::parse_dimacs(input);
-        const double parse_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - parse_start).count();
-
-        satsolv::Solver solver(config);
-        const satsolv::SolveOutput result = solver.solve(formula, proof);
+        if(compact && compact_incompatible)throw std::invalid_argument("compact lane supports only seed/time/proof/stats options");
+        double parse_seconds=0.0;
+        const satsolv::SolveOutput result=[&](){
+            if(compact)return satsolv::solve_compact(input,config,proof);
+            const auto parse_start=std::chrono::steady_clock::now();
+            const satsolv::Formula formula=satsolv::parse_dimacs(input);
+            parse_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-parse_start).count();
+            satsolv::Solver solver(config);
+            return solver.solve(formula,proof);
+        }();
         if (result.result == satsolv::SolveResult::Sat) {
             std::cout << "s SATISFIABLE\n";
             std::cout << "v";
