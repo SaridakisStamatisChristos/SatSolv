@@ -1,7 +1,6 @@
 name: SatSolv-X 2026 qualification input resolution
 on:
-  push:
-    branches: ['research/satsolv-x-qualification']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

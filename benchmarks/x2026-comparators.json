@@ -6,21 +6,42 @@
       "path": "downloads/solvers/oertel.tar.xz",
       "git_blob": "453d08b4874b5f024229b2fe4d502961cac3d508",
       "bytes": 1200924,
-      "target": "satsuma-iter+kissat (verify exact entrypoint)"
+      "target": "official satsuma-lex-kissat and satsuma-lex-ae-kissat-mab archives (do not substitute an unverified iter entry)",
+      "sha256": "931a452dd76abf01aced77fb349039faf3a1d2e2310877fc3ad8321a84fed7f9"
     },
     {
       "author": "biere",
       "path": "downloads/solvers/biere.tar.xz",
       "git_blob": "033228c5544f64cc2c6d07ea8f38e79562255b16",
       "bytes": 8978608,
-      "target": "CaDiCaL 3.0 / sc2026, Kissat sc2026"
+      "target": "CaDiCaL 3.0 / sc2026, Kissat sc2026",
+      "sha256": "69fbdae7a9a0a96955ea953976257712388834fca7000a844d3d736b61d8b3f3"
     },
     {
       "author": "guo",
       "path": "downloads/solvers/guo.tar.xz",
       "git_blob": "597d4c0d3bef3006defc46c697660dec8b474ec6",
       "bytes": 221672,
-      "target": "AE_kissat_HUCB and related entries"
+      "target": "AE_kissat_HUCB and related entries",
+      "sha256": "1cd03a7513e15a83733135856115ae2774011c92117a7d38df5b920637806208"
+    }
+  ],
+  "entries": [
+    {
+      "author": "biere",
+      "directory": "kissat"
+    },
+    {
+      "author": "biere",
+      "directory": "cadical3"
+    },
+    {
+      "author": "guo",
+      "directory": "kissat-ae-hucb"
+    },
+    {
+      "author": "oertel",
+      "directory": "satsuma-lex-kissat"
     }
   ]
 }
