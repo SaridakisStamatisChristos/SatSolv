@@ -80,6 +80,7 @@ struct SolverConfig {
     bool local_walk = false;
     bool specialized_hotpath=false, walk_tick_trigger=false, walk_reduced=false;
     bool x_restarts=false, x_branch=false, x_cooperate=false, x_retention=false, x_inprocess=false;
+    bool x_no_feedback=false; // causal ablation only; preserve walker work accounting
     std::uint64_t walk_start_ticks=200000000;
     std::uint64_t walk_budget = 250000000;
     std::uint64_t walk_start_conflicts = 1000000;

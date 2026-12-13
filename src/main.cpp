@@ -47,6 +47,7 @@ void usage(std::ostream& os) {
           "  --experimental-x-restarts adaptive LBD and stable restarts\n"
           "  --experimental-x-branch mode-dependent EVSIDS and phase policy\n"
           "  --experimental-x-cooperate persistent bounded CDCL/local search\n"
+          "  --experimental-x-no-feedback ablate cooperation phase writes only\n"
           "  --experimental-x-retention utility-per-cost learned clause ranking\n"
           "  --experimental-x-inprocess yield-adaptive split probe backoff\n"
           "  --experimental-specialized-hotpath compile-time telemetry/analysis specialization\n"
@@ -318,6 +319,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-x-restarts") { config.x_restarts = true; continue; }
             if (arg == "--experimental-x-branch") { config.x_branch = true; continue; }
             if (arg == "--experimental-x-cooperate") { config.x_cooperate = true; config.local_walk = true; continue; }
+            if (arg == "--experimental-x-no-feedback") { config.x_no_feedback = true; continue; }
             if (arg == "--experimental-x-retention") { config.x_retention = true; continue; }
             if (arg == "--experimental-x-inprocess") { config.x_inprocess = true; continue; }
             if (arg == "--experimental-specialized-hotpath") { config.specialized_hotpath = true; continue; }

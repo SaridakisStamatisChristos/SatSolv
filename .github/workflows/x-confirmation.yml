@@ -1,0 +1,85 @@
+name: SatSolv-X paired confirmation
+on:
+  push:
+    branches: ['research/satsolv-x-next']
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'tools/x_confirm.py'
+      - 'tools/x_feedback_check.py'
+      - '.github/workflows/x-confirmation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/x_certify.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-certification.json
+          python3 tools/x_feedback_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-feedback.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x-confirm-certification
+          path: |
+            x-certification.json
+            x-feedback.json
+  paired:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        repeat: [0,1]
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+      REPEAT: ${{ matrix.repeat }}
+      KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          git clone https://github.com/arminbiere/kissat.git /tmp/kissat
+          git -C /tmp/kissat checkout "$KISSAT_COMMIT"
+          test "$(git -C /tmp/kissat rev-parse HEAD)" = "$KISSAT_COMMIT"
+          (cd /tmp/kissat && ./configure && make -j2)
+      - run: python3 tools/x_confirm.py prepare --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "$GITHUB_SHA" --shard "$SHARD" --binary build/satsolv --kissat /tmp/kissat/build/kissat --shard-manifest confirm-manifest.json --config confirm-config.json
+      - run: python3 tools/fetch_benchmarks.py --manifest confirm-manifest.json --dest benchmarks/cache
+      - run: python3 tools/mixed_campaign.py --manifest confirm-manifest.json --config confirm-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$((SHARD+3*REPEAT))" --minimum-solves 0 --output "confirm-$REPEAT-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x-confirm-${{ matrix.repeat }}-${{ matrix.shard }}
+          path: confirm-${{ matrix.repeat }}-${{ matrix.shard }}.json
+  aggregate:
+    needs: paired
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: x-confirm-[01]-*
+          path: evidence-run
+          merge-multiple: true
+      - run: python3 tools/x_confirm.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "$GITHUB_SHA" --directory evidence-run --output x-confirm-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x-confirm-summary
+          path: x-confirm-summary.json

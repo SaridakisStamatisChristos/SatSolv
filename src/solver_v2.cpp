@@ -1483,10 +1483,15 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     const auto reserve=std::min<std::uint64_t>(burst/8,static_cast<std::uint64_t>(formula.variables)+1);
                     auto walk=x_walk->advance(saved_phase_,cap-reserve,stop);
                     if(!walk.found && !stop() && x_walk->revision()>x_revision && walk.best_unsat<=walk.initial_unsat/2 && x_walk->charge_feedback(cap)){
-                        const auto& hint=x_walk->hint();
-                        const auto end=std::min(hint.size(),saved_phase_.size());
-                        for(std::size_t v=1;v<end;++v)if(decision_enabled_[v] && saved_phase_[v]!=hint[v]){saved_phase_[v]=hint[v];++stats_.x_feedback_variables;}
-                        x_revision=x_walk->revision();++stats_.x_feedback;
+                        // Both arms consume the same charged handoff and revision.
+                        // Only the writes to CDCL saved phases differ.
+                        if(!config_.x_no_feedback){
+                            const auto& hint=x_walk->hint();
+                            const auto end=std::min(hint.size(),saved_phase_.size());
+                            for(std::size_t v=1;v<end;++v)if(decision_enabled_[v] && saved_phase_[v]!=hint[v]){saved_phase_[v]=hint[v];++stats_.x_feedback_variables;}
+                            ++stats_.x_feedback;
+                        }
+                        x_revision=x_walk->revision();
                     }
                     stats_.walk_work=x_walk->work();stats_.walk_flips=walk.flips;
                     stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
