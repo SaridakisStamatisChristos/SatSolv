@@ -1,0 +1,71 @@
+name: SatSolv-X official 2026 development comparison
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'tools/x2026_development.py'
+      - 'tools/check_model_stream.py'
+      - 'benchmarks/x2026-development-pilot.json'
+      - '.github/workflows/x2026-development.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        split: [train,validation]
+    env:
+      SPLIT: ${{ matrix.split }}
+      NATIVE: c2cff682cde3db203668f4899830ab934a5f82b8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          git fetch origin "$NATIVE"
+          git worktree add --detach /tmp/native "$NATIVE"
+          test "$(git -C /tmp/native rev-parse HEAD)" = "$NATIVE"
+          cmake -S /tmp/native -B /tmp/native/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/native/build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          cargo install veripb --version '=3.0.2' --locked --root /tmp/veripb-3.0.2
+          python3 -m py_compile tools/x2026_development.py tools/check_model_stream.py
+          printf 's SATISFIABLE\nv 1 0\n' > /tmp/model
+          printf 'p cnf 1 1\n1 0\n' > /tmp/formula
+          python3 tools/check_model_stream.py /tmp/formula /tmp/model
+          printf 'p cnf 1 1\n-1 0\n' > /tmp/formula
+          if python3 tools/check_model_stream.py /tmp/formula /tmp/model; then exit 1; fi
+          python3 tools/x2026_development.py run --split "$SPLIT" --binary /tmp/native/build/satsolv --native-root /tmp/native --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --veripb /tmp/veripb-3.0.2/bin/veripb --output "$SPLIT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x2026-dev-${{ matrix.split }}
+          path: ${{ matrix.split }}/
+          if-no-files-found: warn
+  aggregate:
+    if: always() && !cancelled()
+    needs: compare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: x2026-dev-train
+          path: results/train
+      - uses: actions/download-artifact@v4
+        with:
+          name: x2026-dev-validation
+          path: results/validation
+      - run: python3 tools/x2026_development.py aggregate --directory results --output development-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x2026-development-summary
+          path: development-summary.json

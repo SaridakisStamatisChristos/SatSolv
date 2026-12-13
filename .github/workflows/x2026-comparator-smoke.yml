@@ -1,11 +1,5 @@
 name: SatSolv-X official 2026 comparator smoke
 on:
-  push:
-    branches: ['research/satsolv-x-qualification']
-    paths:
-      - 'tools/x2026_comparator_smoke.py'
-      - '.github/workflows/x2026-comparator-smoke.yml'
-      - 'benchmarks/x2026-comparators.json'
   workflow_dispatch:
 permissions:
   contents: read
