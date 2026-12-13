@@ -446,6 +446,12 @@ public:
                 if(!depth())return finish(SolveResult::Unsat);
                 const int back=analyze(conflict,learned);
                 const U glue=lbd(learned);
+                // The proof addition must precede every possible deletion of
+                // its antecedents. Analysis/minimization used the pre-GC
+                // database; the checker must see that same database for RUP.
+                // If collection or a later budget check stops search, the
+                // already logged consequence is harmless in an UNKNOWN trace.
+                log(learned);
                 cancel(back);
                 const auto live=off_.size()-1-original_end_,literal_live=lits_.size()-original_literals_;
                 if(live>=next_gc_clauses_||literal_live>=next_gc_literals_||
@@ -455,7 +461,7 @@ public:
                    learned.size()>literal_cap_-(lits_.size()-original_literals_)){
                     stats_.compact_storage_stop=1;break;
                 }
-                log(learned);const auto id=append(learned);quality_.push_back(glue);
+                const auto id=append(learned);quality_.push_back(glue);
                 ++stats_.learnt_clauses;inc_/=0.95;
                 if(!enqueue(learned[0],static_cast<int>(id)))throw std::logic_error("compact asserting clause failure");
                 continue;

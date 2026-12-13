@@ -32,7 +32,7 @@ jobs:
           python3 tools/x_schedule_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-schedule-check.json
           python3 tools/x_compact_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-compact-check.json
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
-          python3 tools/x_hybrid_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output x-hybrid-check.json
+          python3 tools/x_hybrid_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output x-hybrid-check.json --failure-dir hybrid-counterexample
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -43,6 +43,7 @@ jobs:
             x-schedule-check.json
             x-compact-check.json
             x-hybrid-check.json
+            hybrid-counterexample/
   memory:
     needs: certify
     runs-on: ubuntu-24.04

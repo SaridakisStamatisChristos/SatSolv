@@ -9,6 +9,7 @@ from proof_formats import verify_native_unsat
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument('--failure-dir',type=Path)
     for flag in ('binary','drat-trim','lrat-check','output'):p.add_argument('--'+flag,type=Path,required=True)
     a=p.parse_args();rows=[];rng=random.Random(0x58485942)
     rootrepo=Path(__file__).resolve().parents[1]
@@ -26,13 +27,20 @@ def main():
             if expected==10:ok,d=benchmark.verify_sat(checker,cnf,r['stdout'],root)
             elif expected==20:ok,d=verify_native_unsat(a.drat_trim.resolve(),a.lrat_check.resolve(),cnf,proof,30,s,True)
             else:ok,d=r['stdout'].strip()=='s UNKNOWN',r
+            if not ok and a.failure_dir:
+                a.failure_dir.mkdir(parents=True,exist_ok=True)
+                (a.failure_dir/'original.cnf').write_bytes(cnf.read_bytes())
+                if proof.exists():(a.failure_dir/'proof.drat').write_bytes(proof.read_bytes())
+                (a.failure_dir/'failure.json').write_text(json.dumps({'case':label,'options':options,'expected':expected,'run':r,'stats':s,'verification':d},indent=2,default=str)+'\n')
             assert ok,(label,d)
             rows.append({'case':label,'exit':expected,'stats':s,'verified':expected in (10,20)})
             return s,(r['stdout'],proof.read_bytes() if proof.exists() else b'')
         gc=deleted=minimized=0
-        for holes in (3,4,5,6):
+        # Exact failure in run 49158070765: PHP(5,4), 20 variables/45 clauses.
+        for holes in (4,3,5,6):
             n,cs=pigeon(holes+1);formula(n,cs)
             s,_=run(['--experimental-x-compact','--x-compact-gc-clauses','8'],20,'forced-pigeonhole')
+            if holes==4:assert s['compact_gc_cycles']>0 and s['deleted_learnt_clauses']>0,'original counterexample must exercise actual deletion'
             gc+=s['compact_gc_cycles'];deleted+=s['deleted_learnt_clauses'];minimized+=s['compact_minimized_literals']
         for i in range(96):
             n=rng.randrange(3,9)
