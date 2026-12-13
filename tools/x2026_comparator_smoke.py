@@ -33,7 +33,18 @@ def unpack(arc,commit,root):
         require(len(members)<100000 and sum(m.size for m in members)<512*1024**2,'archive extraction cap')
         for m in members:
             require(Path(m.name).parts[0]==arc['author'],'archive root')
-        tar.extractall(root,filter='data')
+        # Official submissions may contain stale absolute generated links
+        # from the authors' build hosts. Never materialize them. Record the
+        # omission and require the unmodified official build to succeed.
+        omitted=[]
+        def safe(member,destination):
+            try:return tarfile.data_filter(member,destination)
+            except tarfile.FilterError as e:
+                if not member.issym():raise
+                omitted.append({'name':member.name,'linkname':member.linkname,'reason':type(e).__name__})
+                return None
+        tar.extractall(root,filter=safe)
+    info['omitted_unsafe_symlinks']=omitted
     return info
 
 def pigeon(p):
@@ -90,9 +101,13 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
         for arc in pins['archives']:
-            result['archives'][arc['author']]=unpack(arc,pins['official_commit'],root)
+            try:result['archives'][arc['author']]=unpack(arc,pins['official_commit'],root)
+            except Exception as e:result['archives'][arc['author']]={'status':'EXTRACTION_FAILED','error':type(e).__name__+': '+str(e)}
+            save(out/'summary.json',result)
         for entry in pins['entries']:
-            try:rec=smoke(entry,root,out,a.drat_trim.resolve(),checker)
+            try:
+                require('source_sha256' in result['archives'][entry['author']],'archive extraction failed')
+                rec=smoke(entry,root,out,a.drat_trim.resolve(),checker)
             except Exception as e:rec={'entry':entry,'status':'ERROR','error':type(e).__name__+': '+str(e)}
             result['entries'].append(rec);save(out/'summary.json',result)
             print(entry['directory'],rec['status'],flush=True)
