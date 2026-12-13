@@ -10,7 +10,7 @@ OFF='--experimental-x-no-feedback'
 def arms(flags,commit,binary='',kissat=''):
     def native(name,extra):
         return {'name':name,'kind':'satsolv','binary':binary,'source_commit':commit,'flags':flags+extra}
-    return [native('cooperate',[]),native('no_feedback',[OFF]),{'name':'kissat','kind':'kissat','binary':kissat,'source_commit':KISSAT,'flags':[]}]
+    return [native('candidate',[]),native('control',[OFF]),{'name':'kissat','kind':'kissat','binary':kissat,'source_commit':KISSAT,'flags':[]}]
 def contract(a):
     items,v19=corpus(a);x=read(a.x_baseline)
     required=set(v19['solved_instances'])|{'stb_792_333.apx_1_DS-ST.cnf'}
@@ -54,7 +54,7 @@ def validate(a,subset,flags,shard,repeat,d):
                 require(re.fullmatch(r'[0-9a-f]{64}',rec.get('proof_sha256') or ''),'proof digest')
             if arm['kind']=='satsolv' and rec.get('stats'):
                 st=rec['stats'];require(st['walk_work']<=250000000 and st['walk_attempts']<=8,'work cap')
-                if arm['name']=='no_feedback':require(st['x_feedback']==st['x_feedback_variables']==0,'ablation leakage')
+                if arm['name']=='control':require(st['x_feedback']==st['x_feedback_variables']==0,'ablation leakage')
     return d['rows'],{'env':env,'binaries':[x['binary_sha256'] for x in actual],'checkers':[pins['drat_trim_sha256'],pins['lrat_check_sha256']]}
 def aggregate(a):
     items,required,flags=contract(a);results=[];activity=[]
@@ -65,14 +65,14 @@ def aggregate(a):
             rows+=part;envs[str(shard)]=env
         require(len(rows)==30 and len({r['instance'] for r in rows})==30,'coverage')
         metrics={};solves={}
-        for n in ('cooperate','no_feedback','kissat'):
-            solves[n]={r['instance'] for r in rows if eligible(r['solvers'][n])}
-            metrics[n]={'solved':len(solves[n]),'par2':sum(r['solvers'][n]['elapsed'] if eligible(r['solvers'][n]) else 120 for r in rows)/30}
+        for n,key in (('cooperate','candidate'),('no_feedback','control'),('kissat','kissat')):
+            solves[n]={r['instance'] for r in rows if eligible(r['solvers'][key])}
+            metrics[n]={'solved':len(solves[n]),'par2':sum(r['solvers'][key]['elapsed'] if eligible(r['solvers'][key]) else 120 for r in rows)/30}
         gates={n:{'required_losses':sorted(required-solves[n]),'strict_kissat':metrics[n]['solved']>metrics['kissat']['solved'] and metrics[n]['par2']<metrics['kissat']['par2']} for n in ('cooperate','no_feedback')}
         for n,g in gates.items():g['pass']=not g['required_losses'] and g['strict_kissat']
         results.append({'repeat':repeat,'metrics':metrics,'gates':gates,'feedback_only':sorted(solves['cooperate']-solves['no_feedback']),'ablation_only':sorted(solves['no_feedback']-solves['cooperate']),'environments':envs})
         for row in rows:
-            activity.append({'repeat':repeat,'instance':row['instance'],'arms':{n:{'result':r['result'],'elapsed':r['elapsed'],'eligible':eligible(r),'stats':{k:v for k,v in (r.get('stats') or {}).items() if k.startswith(('x_','walk_','profile_')) or k in ('conflicts','decisions','propagations','restarts')}} for n,r in row['solvers'].items()}})
+            activity.append({'repeat':repeat,'instance':row['instance'],'arms':{n:{'result':r['result'],'elapsed':r['elapsed'],'eligible':eligible(r),'stats':{k:v for k,v in (r.get('stats') or {}).items() if k.startswith(('x_','walk_','profile_')) or k in ('conflicts','decisions','propagations','restarts')}} for n,r in ((label,row['solvers'][key]) for label,key in (('cooperate','candidate'),('no_feedback','control'),('kissat','kissat')))}})
     out={'baseline_commit':BASE,'repeats':results,'activity':activity,'required':sorted(required),'confirmation_passed':all(r['gates']['cooperate']['pass'] for r in results),'promotion_authorized':False,'general_sota_established':False}
     write(a.output,out)
     print(json.dumps({k:v for k,v in out.items() if k!='activity'},indent=2))
