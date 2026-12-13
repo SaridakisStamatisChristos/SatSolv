@@ -11,7 +11,12 @@ set -e
 printf '%s\n' "$output"
 printf 'c drat-trim exit code: %s\n' "$rc" >&2
 normalized=$(printf '%s\n' "$output" | tr -d '\r')
-if grep -Fxq 's VERIFIED' <<<"$normalized"; then
-  exit 0
+# Pinned drat-trim reports parse-time trivial UNSAT with exit 1.
+# Other nonzero exits, signals, and contradictory statuses fail closed.
+statuses=$(grep '^s ' <<<"$normalized" || true)
+if [[ "$statuses" == 's VERIFIED' ]]; then
+  if [[ "$rc" -eq 0 ]] || { [[ "$rc" -eq 1 ]] && grep -Fxq 'c trivial UNSAT' <<<"$normalized"; }; then
+    exit 0
+  fi
 fi
 exit 1

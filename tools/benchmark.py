@@ -62,10 +62,24 @@ def git_commit(root: Path):
     return 'UNAVAILABLE'
 
 
-def verify_sat(checker, cnf, stdout, work):
+def verify_sat(checker, cnf, stdout, work, timeout=300.0):
     out=work/'solver.out'; out.write_text(stdout)
-    p=subprocess.run(['python3',str(checker),str(cnf),str(out)],capture_output=True,text=True)
-    return p.returncode==0, {'command':['python3',str(checker),str(cnf),str(out)],'exit_code':p.returncode,'stdout':p.stdout,'stderr':p.stderr}
+    command=['python3',str(checker),str(cnf),str(out)]
+    try:
+        p=subprocess.run(command,capture_output=True,text=True,timeout=timeout)
+        return p.returncode==0, {'command':command,'exit_code':p.returncode,'stdout':p.stdout,'stderr':p.stderr}
+    except subprocess.TimeoutExpired as e:
+        stdout=e.stdout.decode(errors='replace') if isinstance(e.stdout,bytes) else (e.stdout or '')
+        stderr=e.stderr.decode(errors='replace') if isinstance(e.stderr,bytes) else (e.stderr or '')
+        return False, {'command':command,'exit_code':None,'stdout':stdout,'stderr':stderr,'timed_out':True}
+
+
+def drat_verified(stdout, exit_code):
+    """Pinned drat-trim: trivial parse-time UNSAT prints VERIFIED but exits 1."""
+    lines=[line.strip() for line in stdout.splitlines()]
+    status=[line for line in lines if line.startswith('s ')]
+    return status==['s VERIFIED'] and (
+        exit_code==0 or (exit_code==1 and 'c trivial UNSAT' in lines))
 
 
 def verify_unsat(drat_trim, cnf, proof, timeout):
@@ -73,7 +87,7 @@ def verify_unsat(drat_trim, cnf, proof, timeout):
         return False, {'command':[str(drat_trim),str(cnf),str(proof)],'exit_code':None,'stdout':'','stderr':'missing proof'}
     try:
         p=subprocess.run([str(drat_trim),str(cnf),str(proof)],capture_output=True,text=True,timeout=timeout)
-        verdict = any(line.strip() == 's VERIFIED' for line in p.stdout.splitlines())
+        verdict = drat_verified(p.stdout,p.returncode)
         return verdict, {'command':[str(drat_trim),str(cnf),str(proof)],'exit_code':p.returncode,'stdout':p.stdout,'stderr':p.stderr,'verified_verdict':verdict}
     except subprocess.TimeoutExpired as e:
         stdout=e.stdout.decode(errors='replace') if isinstance(e.stdout,bytes) else (e.stdout or '')
@@ -119,7 +133,7 @@ def main():
         r=run_cmd([str(a.satsolv.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--time-limit',str(a.time_limit)],a.time_limit+2,memory)
         logical='TIMEOUT' if r['timed_out'] else classify(r['stdout'])
         verified=False; verification={'exit_code':None,'stdout':'','stderr':'not run'}
-        if logical=='SAT': verified,verification=verify_sat(checker,cnf,r['stdout'],work)
+        if logical=='SAT': verified,verification=verify_sat(checker,cnf,r['stdout'],work,a.verification_time_limit)
         elif logical=='UNSAT': verified,verification=verify_unsat(a.drat_trim.resolve(),cnf,proof,a.verification_time_limit)
         sat_record=dict(r)
         sat_record.update({'result':logical,'verified':verified,'verification':verification,'proof_bytes':proof.stat().st_size if proof.exists() else 0})
@@ -148,7 +162,7 @@ def main():
                 if name=='kissat' and a.kissat_proof:
                     br['verified']=False
                     if br['result']=='UNSAT': br['verified'],br['verification']=verify_unsat(a.drat_trim.resolve(),cnf,baseline_proof,a.verification_time_limit)
-                    elif br['result']=='SAT': br['verified'],br['verification']=verify_sat(checker,cnf,br['stdout'],work)
+                    elif br['result']=='SAT': br['verified'],br['verification']=verify_sat(checker,cnf,br['stdout'],work,a.verification_time_limit)
                     br['proof_bytes']=baseline_proof.stat().st_size if baseline_proof.exists() else 0
                     if br['result'] in ('SAT','UNSAT') and not br['verified']:
                         certification_violations.append({'instance':item['name'],'solver':name,'kind':'verification_failure'})

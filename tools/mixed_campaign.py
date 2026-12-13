@@ -142,7 +142,7 @@ def main():
                     try: record['stats'] = json.loads(stats.read_text())
                     except json.JSONDecodeError: record['stats_parse_error'] = True
                 if result == 'SAT':
-                    verified, verification = benchmark.verify_sat(checker, cnf, record['stdout'], work)
+                    verified, verification = benchmark.verify_sat(checker, cnf, record['stdout'], work, a.verification_time_limit)
                     if arm['kind']=='satsolv' and record.get('stats',{}).get('proof_format')!='drat':
                         verified=False;verification['format_error']='unexpected SAT proof format'
                 elif result == 'UNSAT':
