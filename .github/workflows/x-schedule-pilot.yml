@@ -1,11 +1,5 @@
 name: SatSolv-X decision-gap scheduler pilot
 on:
-  push:
-    branches: ['research/satsolv-x-next']
-    paths:
-      - 'tools/x_schedule_pilot.py'
-      - 'tools/x_schedule_check.py'
-      - '.github/workflows/x-schedule-pilot.yml'
   workflow_dispatch:
 permissions:
   contents: read
