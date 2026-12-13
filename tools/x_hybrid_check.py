@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Independent forced-GC, minimization, proof-ceiling and small-route checks."""
+import argparse,json,random,tempfile
+from pathlib import Path
+import benchmark
+from exhaustive_check import truth
+from x_compact_check import pigeon
+from proof_formats import verify_native_unsat
+
+def main():
+    p=argparse.ArgumentParser()
+    for flag in ('binary','drat-trim','lrat-check','output'):p.add_argument('--'+flag,type=Path,required=True)
+    a=p.parse_args();rows=[];rng=random.Random(0x58485942)
+    rootrepo=Path(__file__).resolve().parents[1]
+    flags=json.loads((rootrepo/'evidence/core-x-baseline.json').read_text())['flags']+['--x-walk-decision-gap','131072']
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);cnf=root/'original.cnf';proof=root/'proof';stats=root/'stats.json'
+        checker=Path(__file__).resolve().parent/'check_model.py'
+        def formula(n,cs):
+            cnf.write_text(f'p cnf {n} {len(cs)}\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))
+        def run(options,expected,label):
+            proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
+            r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed','1',*options],30,4*1024**3)
+            assert not r['timed_out'] and not r['crashed'] and r['exit_code']==expected,(label,r)
+            s=json.loads(stats.read_text());assert s['proof_bytes']==(proof.stat().st_size if proof.is_file() else 0),s
+            if expected==10:ok,d=benchmark.verify_sat(checker,cnf,r['stdout'],root)
+            elif expected==20:ok,d=verify_native_unsat(a.drat_trim.resolve(),a.lrat_check.resolve(),cnf,proof,30,s,True)
+            else:ok,d=r['stdout'].strip()=='s UNKNOWN',r
+            assert ok,(label,d)
+            rows.append({'case':label,'exit':expected,'stats':s,'verified':expected in (10,20)})
+            return s,(r['stdout'],proof.read_bytes() if proof.exists() else b'')
+        gc=deleted=minimized=0
+        for holes in (3,4,5,6):
+            n,cs=pigeon(holes+1);formula(n,cs)
+            s,_=run(['--experimental-x-compact','--x-compact-gc-clauses','8'],20,'forced-pigeonhole')
+            gc+=s['compact_gc_cycles'];deleted+=s['deleted_learnt_clauses'];minimized+=s['compact_minimized_literals']
+        for i in range(96):
+            n=rng.randrange(3,9)
+            cs=[[rng.choice((-1,1))*v for v in rng.sample(range(1,n+1),3)] for _ in range(rng.randrange(12,48))]
+            formula(n,cs);expected=10 if truth(n,cs) else 20
+            s,_=run(['--experimental-x-compact','--x-compact-gc-clauses','2'],expected,'forced-random')
+            gc+=s['compact_gc_cycles'];deleted+=s['deleted_learnt_clauses'];minimized+=s['compact_minimized_literals']
+        assert gc>0 and deleted>0 and minimized>0,(gc,deleted,minimized)
+        for n,cs in [(2,[[1],[-1]]),(3,[[1,2],[-1,3],[-2,-3]]),pigeon(4)]:
+            formula(n,cs);expected=10 if truth(n,cs) else 20
+            old,trace=run(flags+['--x-proof-byte-cap','2147483648'],expected,'explicit-small')
+            new,hybrid_trace=run(['--experimental-x-hybrid'],expected,'hybrid-small')
+            assert new['hybrid_route']==1 and new['compact_path']==0 and trace==hybrid_trace
+            for key in ('conflicts','decisions','propagations','restarts','proof_bytes'):assert old[key]==new[key],key
+        formula(1,[[1],[-1]])
+        for options in (['--experimental-x-compact'],['--no-congruence'],['--experimental-x-hybrid']):
+            s,_=run(options+['--x-proof-byte-cap','1'],0,'proof-budget')
+            assert s['proof_budget_stop']==1 and s['proof_bytes']<=1
+    a.output.write_text(json.dumps({'status':'PASS','rows':rows,'gc_cycles':gc,'deleted':deleted,'minimized':minimized},indent=2)+'\n')
+    print('PASS hybrid certification',len(rows),'observations;',gc,'GC cycles;',deleted,'deleted;',minimized,'minimized literals')
+if __name__=='__main__':main()

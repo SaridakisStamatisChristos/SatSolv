@@ -1,11 +1,5 @@
 name: SatSolv-X compact memory qualification
 on:
-  push:
-    branches: ['research/satsolv-x-next']
-    paths:
-      - 'tools/x_compact_check.py'
-      - 'tools/x_memory_pilot.py'
-      - '.github/workflows/x-memory.yml'
   workflow_dispatch:
 permissions:
   contents: read
