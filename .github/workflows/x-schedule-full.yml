@@ -1,10 +1,5 @@
 name: SatSolv-X full scheduler qualification
 on:
-  push:
-    branches: ['research/satsolv-x-next']
-    paths:
-      - 'tools/x_schedule_full.py'
-      - '.github/workflows/x-schedule-full.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -69,7 +64,7 @@ jobs:
           pattern: schedule-shard-*
           path: evidence-run
           merge-multiple: true
-      - run: python3 tools/x_schedule_pilot.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "$GITHUB_SHA" --directory evidence-run --output schedule-summary.json
+      - run: python3 tools/x_schedule_full.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "$GITHUB_SHA" --directory evidence-run --output schedule-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
