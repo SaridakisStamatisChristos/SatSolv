@@ -120,25 +120,25 @@ raise SystemExit(1)
         # The real pinned checker can exit 1 for a parse-time trivial proof;
         # never accept success text from a crashed checker or contradictory verdict.
         proof = root / "proof.drat"
-        proof.write_bytes(b"a\\0")
+        proof.write_bytes(b"a\0")
         cases = [
-            ("print('s VERIFIED')\\nraise SystemExit(0)", True),
-            ("print('c trivial UNSAT')\\nprint('s VERIFIED')\\nraise SystemExit(1)", True),
-            ("print('s VERIFIED')\\nraise SystemExit(1)", False),
-            ("print('s VERIFIED')\\nraise SystemExit(2)", False),
-            ("print('s VERIFIED',flush=True)\\nimport os,signal\\nos.kill(os.getpid(),signal.SIGTERM)", False),
-            ("print('s VERIFIED')\\nprint('s NOT VERIFIED')", False),
+            ("print('s VERIFIED')\nraise SystemExit(0)", True),
+            ("print('c trivial UNSAT')\nprint('s VERIFIED')\nraise SystemExit(1)", True),
+            ("print('s VERIFIED')\nraise SystemExit(1)", False),
+            ("print('s VERIFIED')\nraise SystemExit(2)", False),
+            ("print('s VERIFIED',flush=True)\nimport os,signal\nos.kill(os.getpid(),signal.SIGTERM)", False),
+            ("print('s VERIFIED')\nprint('s NOT VERIFIED')", False),
         ]
         for body, expected in cases:
-            write_executable(fake_drat, "#!/usr/bin/env python3\\n"+body+"\\n")
+            write_executable(fake_drat, "#!/usr/bin/env python3\n"+body+"\n")
             verified, detail = verify_unsat(fake_drat, cnf, proof, 5)
             assert verified == expected, detail
             shell = subprocess.run(["bash",str(tools/"verify_drat.sh"),str(fake_drat),str(cnf),str(proof)],
                                    capture_output=True,text=True,timeout=5)
             assert (shell.returncode==0)==expected, shell
         sleeping_checker = root/"sleeping_checker.py"
-        sleeping_checker.write_text("import time\\ntime.sleep(5)\\n")
-        verified, detail = verify_sat(sleeping_checker,cnf,"s SATISFIABLE\\nv 1 0\\n",root,0.1)
+        sleeping_checker.write_text("import time\ntime.sleep(5)\n")
+        verified, detail = verify_sat(sleeping_checker,cnf,"s SATISFIABLE\nv 1 0\n",root,0.1)
         assert not verified and detail.get("timed_out") is True, detail
 
     print("fail-closed benchmark certification regression passed")
