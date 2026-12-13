@@ -28,6 +28,10 @@ class PackedSolver {
     IndexedHeap heap_;
     std::size_t q_=0,original_literals_=0;
     U original_end_=0;
+    std::vector<U> quality_,lbd_marks_;
+    U lbd_epoch_=0;
+    std::size_t next_gc_clauses_=8192,next_gc_literals_=262144;
+    static constexpr std::size_t clause_cap_=2000000,literal_cap_=8000000;
     double inc_=1.0;
     std::uint64_t ticks_=0;
     static int var(int l) noexcept {return l<0?-l:l;}
@@ -47,9 +51,15 @@ class PackedSolver {
         if(!proving_)return;
         proof_.put(static_cast<char>(b));++stats_.proof_bytes;
     }
-    void log(const std::vector<int>& row){
+    void log(const std::vector<int>& row,bool deletion=false){
         if(!proving_)return;
-        byte('a');
+        if(cfg_.x_proof_byte_cap){
+            std::uint64_t bytes=2;
+            for(int l:row){U x=2U*static_cast<U>(var(l))+static_cast<U>(l<0);do{++bytes;x>>=7U;}while(x);}
+            if(stats_.proof_bytes>cfg_.x_proof_byte_cap||bytes>cfg_.x_proof_byte_cap-stats_.proof_bytes)
+                throw ProofBudgetExceeded{};
+        }
+        byte(deletion?'d':'a');
         for(int l:row){
             U x=2U*static_cast<U>(var(l))+static_cast<U>(l<0);
             while(x>=128U){byte(static_cast<unsigned char>((x&127U)|128U));x>>=7U;}
@@ -239,6 +249,103 @@ class PackedSolver {
         // existing key too, preserving the heap order.
         heap_.update(v,true);
     }
+    // One-step implication minimization. A literal can be resolved out
+    // only if all non-root antecedents remain in the current learned clause.
+    // Clear its membership immediately, so later removals cannot rely on it.
+    void minimize(std::vector<int>& learned){
+        for(int l:learned)seen_[vi(l)]=1;
+        std::size_t out=1;std::uint64_t budget=65536;
+        for(std::size_t i=1;i<learned.size();++i){
+            const int l=learned[i],why=reason_[vi(l)];bool remove=why>=0&&budget>0;
+            if(remove){
+                const auto c=static_cast<U>(why);
+                for(U k=off_[c];k<off_[c+1];++k){
+                    if(!budget){remove=false;break;}--budget;
+                    const auto v=vi(lits_[k]);
+                    if(v!=vi(l)&&level_[v]>0&&!seen_[v]){remove=false;break;}
+                }
+            }
+            if(remove){seen_[vi(l)]=0;++stats_.compact_minimized_literals;}
+            else learned[out++]=l;
+        }
+        learned.resize(out);
+        for(int l:learned)seen_[vi(l)]=0;
+    }
+    U lbd(const std::vector<int>& learned){
+        if(lbd_marks_.size()<=cuts_.size())lbd_marks_.resize(cuts_.size()+1,0);
+        if(++lbd_epoch_==0){std::fill(lbd_marks_.begin(),lbd_marks_.end(),0);++lbd_epoch_;}
+        U distinct=0;
+        for(int l:learned){auto& mark=lbd_marks_[static_cast<std::size_t>(level_[vi(l)])];if(mark!=lbd_epoch_){mark=lbd_epoch_;++distinct;}}
+        return distinct;
+    }
+    // Delete only unlocked learned clauses. Original offsets remain identical.
+    // Compact the learned suffix in place, remap every live reason, rebuild
+    // both watch slots from the retained clauses, and preserve the trail.
+    void collect(){
+        const auto count=off_.size()-1-original_end_;
+        if(!count)return;
+        if(quality_.size()!=count)throw std::logic_error("compact quality identity");
+        std::vector<U> map(count,nil),candidates;
+        std::vector<std::uint8_t> locked(count,0);
+        for(int l:trail_){
+            const int r=reason_[vi(l)];
+            if(r>=0&&static_cast<U>(r)>=original_end_)locked[static_cast<std::size_t>(r)-original_end_]=1;
+        }
+        for(std::size_t j=0;j<count;++j){
+            const auto c=static_cast<U>(original_end_+j);
+            if(!locked[j]&&off_[c+1]-off_[c]>2)candidates.push_back(static_cast<U>(j));
+        }
+        // Worst first: LBD, then length, then oldest. Keep low-glue clauses
+        // preferentially, but do not protect arbitrary long glue-2 clauses
+        // forever when memory is under pressure.
+        auto worse=[&](U a,U b){
+            if(quality_[a]!=quality_[b])return quality_[a]>quality_[b];
+            const U x=original_end_+a,y=original_end_+b;
+            const U sa=off_[x+1]-off_[x],sb=off_[y+1]-off_[y];
+            return sa!=sb?sa>sb:a<b;
+        };
+        std::sort(candidates.begin(),candidates.end(),worse);
+        std::vector<std::uint8_t> drop(count,0);
+        const auto remove=(candidates.size()+1)/2;
+        for(std::size_t j=0;j<remove;++j)drop[candidates[j]]=1;
+        U write=original_end_,pos=static_cast<U>(original_literals_);
+        std::size_t saved=0;
+        std::vector<int> deleted;
+        for(std::size_t j=0;j<count;++j){
+            const U c=original_end_+static_cast<U>(j),begin=off_[c],end=off_[c+1];
+            if(drop[j]){
+                if(proving_){deleted.assign(lits_.begin()+begin,lits_.begin()+end);log(deleted,true);}
+                saved+=end-begin;continue;
+            }
+            map[j]=write;
+            for(U k=begin;k<end;++k)lits_[pos++]=lits_[k];
+            off_[write]=pos-(end-begin);quality_[write-original_end_]=quality_[j];++write;
+        }
+        off_[write]=pos;off_.resize(static_cast<std::size_t>(write)+1);lits_.resize(pos);
+        quality_.resize(write-original_end_);
+        for(int l:trail_){
+            auto& r=reason_[vi(l)];
+            if(r>=0&&static_cast<U>(r)>=original_end_){
+                const auto id=map[static_cast<std::size_t>(r)-original_end_];
+                if(id==nil)throw std::logic_error("compact removed locked reason");
+                r=static_cast<int>(id);
+            }
+        }
+        if(remove){
+            std::fill(heads_.begin(),heads_.end(),nil);
+            next_.resize(2*static_cast<std::size_t>(write));
+            std::fill(next_.begin(),next_.end(),nil);
+            for(U c=0;c<write;++c)if(off_[c+1]-off_[c]>=2)for(U slot=0;slot<2;++slot){
+                const U node=2*c+slot;const auto i=idx(lits_[off_[c]+slot]);
+                next_[node]=heads_[i];heads_[i]=node;
+            }
+            ++stats_.compact_gc_cycles;stats_.deleted_learnt_clauses+=remove;stats_.compact_gc_literals+=saved;
+        }
+        const auto live=off_.size()-1-original_end_,literal_live=lits_.size()-original_literals_;
+        const auto base=static_cast<std::size_t>(cfg_.compact_gc_clauses);
+        next_gc_clauses_=std::min(clause_cap_,std::max(base,live+std::max(base/2,live/2)));
+        next_gc_literals_=std::min(literal_cap_,std::max<std::size_t>(262144,literal_live+std::max<std::size_t>(131072,literal_live/2)));
+    }
     int analyze(int conflict,std::vector<int>& learned){
         learned.clear();learned.push_back(0);
         int p=0,path=0;std::size_t cursor=trail_.size();
@@ -258,7 +365,7 @@ class PackedSolver {
             seen_[vi(p)]=0;--path;conflict=reason_[vi(p)];
         }while(path>0);
         if(path!=0)throw std::logic_error("compact UIP counter");
-        learned[0]=-p;int back=0;
+        learned[0]=-p;minimize(learned);int back=0;
         for(std::size_t i=1;i<learned.size();++i){
             const int l=level_[vi(learned[i])];
             if(l>back){back=l;std::swap(learned[1],learned[i]);}
@@ -291,14 +398,18 @@ class PackedSolver {
             sizeof(int)*(lits_.capacity()+reason_.capacity()+level_.capacity()+trail_.capacity())+
             value_.capacity()+phase_.capacity()+seen_.capacity()+
             sizeof(double)*score_.capacity()+sizeof(std::uint64_t)*rank_.capacity()+
+            sizeof(U)*(quality_.capacity()+lbd_marks_.capacity())+
             (heap_ready_?2*sizeof(int)*score_.size():0);
         stats_.clause_descriptors=off_.size()-1;stats_.live_clauses=stats_.clause_descriptors;
         stats_.solve_seconds=std::chrono::duration<double>(Clock::now()-start_).count();
         out.stats=stats_;return out;
     }
 public:
-    explicit PackedSolver(const SolverConfig& cfg):cfg_(cfg){stats_.compact_path=1;}
-    SolveOutput solve(const std::filesystem::path& input,const std::optional<std::filesystem::path>& proof){
+    explicit PackedSolver(const SolverConfig& cfg):cfg_(cfg){
+        stats_.compact_path=1;next_gc_clauses_=cfg.compact_gc_clauses;
+        if(!next_gc_clauses_||next_gc_clauses_>clause_cap_)throw std::invalid_argument("invalid compact GC interval");
+    }
+    SolveOutput solve(const std::filesystem::path& input,const std::optional<std::filesystem::path>& proof) try {
         if(proof){proof_.open(*proof,std::ios::binary|std::ios::trunc);if(!proof_)throw std::runtime_error("cannot open compact proof");proving_=true;}
         if(!parse(input))return finish(SolveResult::Unknown);
         if(root_bad_)return finish(SolveResult::Unsat);
@@ -316,10 +427,18 @@ public:
             if(conflict>=0){
                 ++stats_.conflicts;++since;
                 if(!depth())return finish(SolveResult::Unsat);
-                if(off_.size()-1-original_end_>=2000000||lits_.size()-original_literals_>=8000000)break;
                 const int back=analyze(conflict,learned);
-                if(learned.size()>8000000-(lits_.size()-original_literals_))break;
-                cancel(back);log(learned);const auto id=append(learned);
+                const U glue=lbd(learned);
+                cancel(back);
+                const auto live=off_.size()-1-original_end_,literal_live=lits_.size()-original_literals_;
+                if(live>=next_gc_clauses_||literal_live>=next_gc_literals_||
+                   learned.size()>literal_cap_-std::min(literal_cap_,literal_live))collect();
+                if(expired())break;
+                if(off_.size()-1-original_end_>=clause_cap_||
+                   learned.size()>literal_cap_-(lits_.size()-original_literals_)){
+                    stats_.compact_storage_stop=1;break;
+                }
+                log(learned);const auto id=append(learned);quality_.push_back(glue);
                 ++stats_.learnt_clauses;inc_/=0.95;
                 if(!enqueue(learned[0],static_cast<int>(id)))throw std::logic_error("compact asserting clause failure");
                 continue;
@@ -330,6 +449,8 @@ public:
             decide(l);
         }
         return finish(SolveResult::Unknown);
+    } catch(const ProofBudgetExceeded&){
+        stats_.proof_budget_stop=1;return finish(SolveResult::Unknown);
     }
 };
 }

@@ -1225,6 +1225,14 @@ void Solver::write_binary_literal(int lit) {
 void Solver::log_record(const std::vector<int>& clause, bool deletion) {
     if (!proof_enabled_) return;
     ProfileScope profile(*this, ProfilePhase::Proof);
+    if(config_.x_proof_byte_cap){
+        std::uint64_t bytes=2;
+        for(int lit:clause){
+            std::uint64_t x=2ULL*static_cast<std::uint64_t>(lit<0?-static_cast<std::int64_t>(lit):lit)+(lit<0?1ULL:0ULL);
+            do{++bytes;x>>=7U;}while(x);
+        }
+        if(stats_.proof_bytes>config_.x_proof_byte_cap||bytes>config_.x_proof_byte_cap-stats_.proof_bytes)throw ProofBudgetExceeded{};
+    }
     append_proof_byte(deletion ? 'd' : 'a');
     for (int lit : clause) write_binary_literal(lit);
     append_proof_byte('\0');
@@ -1248,7 +1256,7 @@ std::uint64_t Solver::luby(std::uint64_t index) {
     return 1ULL << seq;
 }
 
-SolveOutput Solver::solve(const Formula& formula, const std::optional<std::filesystem::path>& proof_path) {
+SolveOutput Solver::solve(const Formula& formula, const std::optional<std::filesystem::path>& proof_path) try {
     start_time_ = std::chrono::steady_clock::now();
     if (formula.variables < 0 || formula.variables > std::numeric_limits<int>::max()/2)
         throw std::invalid_argument("invalid formula variable count");
@@ -1279,6 +1287,16 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         stats_.cardinality_rows=parity.cardinality_rows;stats_.cardinality_columns=parity.cardinality_columns;stats_.cardinality_kind=parity.cardinality_kind;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path&&config_.parity_lrat_output){
+            // Decimal LRAT writer: conservative bound includes IDs, signs,
+            // separators, hints and deletions. Never start an oversized proof.
+            if(config_.x_proof_byte_cap){
+                std::uint64_t left=config_.x_proof_byte_cap;
+                const auto charge=[&](std::uint64_t n){if(n>left/32)throw ProofBudgetExceeded{};left-=32*n;};
+                for(std::size_t i=0;i<parity.proof.size();++i){
+                    charge(4);charge(parity.proof[i].size());charge(parity.hints[i].size());
+                }
+                for(const auto& d:parity.deletions){(void)d;charge(5);}
+            }
             stats_.proof_bytes=write_parity_lrat(parity,formula.clauses.size(),*proof_path);
             stats_.proof_is_lrat=true;
         }else if(proof_path){
@@ -1670,6 +1688,15 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     stats_.solve_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count();
     output.stats = stats_;
     return output;
+} catch(const ProofBudgetExceeded&){
+    if(proof_enabled_){
+        flush_proof();proof_.flush();
+        if(!proof_)throw std::runtime_error("proof budget flush failed");
+        proof_.close();if(proof_.fail())throw std::runtime_error("proof budget close failed");
+        proof_enabled_=false;
+    }
+    stats_.proof_budget_stop=1;stats_.solve_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start_time_).count();
+    return SolveOutput{SolveResult::Unknown,{},stats_};
 }
 
 } // namespace satsolv

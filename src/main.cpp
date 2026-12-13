@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -38,7 +39,10 @@ void usage(std::ostream& os) {
           "  --seed <u64>         deterministic tie/phase seed (default: 1)\n"
           "  --reduce-interval <n> learned-clause reduction interval (default: 2000)\n"
           "  --time-limit <sec>   wall-clock limit; 0 means unlimited\n"
-          "  --experimental-x-compact use packed native CDCL (only seed/time/proof/stats options)\n"
+          "  --experimental-x-compact use packed native CDCL (seed/time/proof/stats and compact options)\n"
+          "  --experimental-x-hybrid select by header/file-size memory estimate (same options)\n"
+          "  --x-compact-gc-clauses <n> initial learned clause collection threshold\n"
+          "  --x-proof-byte-cap <n> proof byte ceiling; 0 unlimited\n"
           "  --no-congruence      ablate SCC/AND-gate congruence\n"
           "  --experimental-watched-vivify enable bounded watched vivification\n"
           "  --experimental-eliminate enable clause-non-growing bounded resolution\n"
@@ -204,6 +208,13 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"compact_storage_bytes\": " << s.compact_storage_bytes << ",\n"
         << "  \"compact_lucky_attempts\": " << s.compact_lucky_attempts << ",\n"
         << "  \"compact_lucky_success\": " << s.compact_lucky_success << ",\n"
+        << "  \"compact_gc_cycles\": " << s.compact_gc_cycles << ",\n"
+        << "  \"compact_gc_literals\": " << s.compact_gc_literals << ",\n"
+        << "  \"compact_minimized_literals\": " << s.compact_minimized_literals << ",\n"
+        << "  \"compact_storage_stop\": " << s.compact_storage_stop << ",\n"
+        << "  \"proof_budget_stop\": " << s.proof_budget_stop << ",\n"
+        << "  \"hybrid_route\": " << s.hybrid_route << ",\n"
+        << "  \"hybrid_estimated_bytes\": " << s.hybrid_estimated_bytes << ",\n"
         << "  \"x_decision_triggers\": " << s.x_decision_triggers << ",\n"
         << "  \"x_utility_reductions\": " << s.x_utility_reductions << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
@@ -284,18 +295,21 @@ int main(int argc, char** argv) {
         std::optional<std::filesystem::path> proof;
         std::optional<std::filesystem::path> stats_json;
         satsolv::SolverConfig config;
-        bool show_stats = false, compact = false, compact_incompatible = false;
+        bool show_stats = false, compact = false, hybrid = false, compact_incompatible = false;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
-            if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats") compact_incompatible=true;
-            if (arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
+            if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap") compact_incompatible=true;
+            if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
-                if (arg == "--proof") proof = std::filesystem::path(value);
+                if (arg == "--x-compact-gc-clauses") config.compact_gc_clauses=integer_option<std::uint32_t>(value,arg);
+                else if (arg == "--x-proof-byte-cap") config.x_proof_byte_cap=integer_option<std::uint64_t>(value,arg);
+                else if (arg == "--proof") proof = std::filesystem::path(value);
                 else if (arg == "--seed") config.seed = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--reduce-interval") config.reduce_interval = integer_option<int>(value, arg);
                 else if (arg == "--vivify-budget") config.vivify_budget = integer_option<std::uint64_t>(value, arg);
@@ -378,9 +392,41 @@ int main(int argc, char** argv) {
         }
         if (input.empty()) throw std::invalid_argument("missing CNF input path");
 
-        if(compact && compact_incompatible)throw std::invalid_argument("compact lane supports only seed/time/proof/stats options");
+        if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
+        if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
+        std::uint64_t estimate=0;
+        if(hybrid){
+            // Conservative byte estimate of historical input, descriptors,
+            // watches and variable arrays. No family names or expected truth.
+            std::ifstream in(input);std::string line;
+            bool found=false;
+            while(std::getline(in,line)){
+                const auto first=line.find_first_not_of(" \t\r\n");
+                if(first==std::string::npos||line[first]=='c')continue;
+                std::istringstream hs(line.substr(first));std::string p,k,extra;long long v=-1,c=-1;
+                if(!(hs>>p>>k>>v>>c)||p!="p"||k!="cnf"||(hs>>extra)||v<0||v>2147483647LL/2||c<0||c>2147483647LL)throw satsolv::ParseError("invalid hybrid DIMACS header");
+                const auto bytes=std::filesystem::file_size(input);
+                const auto lim=std::numeric_limits<std::uint64_t>::max();
+                const auto fixed=128ULL*static_cast<std::uint64_t>(v)+112ULL*static_cast<std::uint64_t>(c);
+                estimate=bytes>(lim-fixed)/2?lim:fixed+2*bytes;
+                found=true;break;
+            }
+            if(!found)throw satsolv::ParseError("missing hybrid DIMACS header");
+            compact=estimate>=1536ULL*1024*1024;
+            if(!config.x_proof_byte_cap)config.x_proof_byte_cap=2ULL*1024*1024*1024;
+            if(!compact){
+                // Exact qualified X flags plus decision gap 131072.
+                config.target_phases=true;config.search_warmup=1000000;config.fast_core=true;
+                config.fast_bcp=true;config.literal_cache=true;
+                config.parity_refutation=true;config.parity_compact=true;config.parity_locality=true;
+                config.parity_lrat_output=true;config.parity_or_collapse=true;config.parity_cardinality=true;config.parity_sparse_hall=true;
+                config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
+                config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
+                config.x_cooperate=true;config.x_walk_decision_gap=131072;
+            }
+        }
         double parse_seconds=0.0;
-        const satsolv::SolveOutput result=[&](){
+        satsolv::SolveOutput result=[&](){
             if(compact)return satsolv::solve_compact(input,config,proof);
             const auto parse_start=std::chrono::steady_clock::now();
             const satsolv::Formula formula=satsolv::parse_dimacs(input);
@@ -388,6 +434,7 @@ int main(int argc, char** argv) {
             satsolv::Solver solver(config);
             return solver.solve(formula,proof);
         }();
+        if(hybrid){result.stats.hybrid_route=compact?2:1;result.stats.hybrid_estimated_bytes=estimate;}
         if (result.result == satsolv::SolveResult::Sat) {
             std::cout << "s SATISFIABLE\n";
             std::cout << "v";
