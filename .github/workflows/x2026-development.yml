@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/x2026_development.py'
       - 'tools/check_model_stream.py'
+      - 'tools/check_model_stream_test.py'
       - 'benchmarks/x2026-development-pilot.json'
       - '.github/workflows/x2026-development.yml'
   workflow_dispatch:
@@ -37,6 +38,7 @@ jobs:
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
           cargo install veripb --version '=3.0.2' --locked --root /tmp/veripb-3.0.2
           python3 -m py_compile tools/x2026_development.py tools/check_model_stream.py
+          python3 tools/check_model_stream_test.py
           printf 's SATISFIABLE\nv 1 0\n' > /tmp/model
           printf 'p cnf 1 1\n1 0\n' > /tmp/formula
           python3 tools/check_model_stream.py /tmp/formula /tmp/model
