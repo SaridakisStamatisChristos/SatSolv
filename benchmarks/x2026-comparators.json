@@ -1,0 +1,26 @@
+{
+  "official_commit": "d2f8f186dacc48b9bab7e4374aef0a3f46b96582",
+  "archives": [
+    {
+      "author": "oertel",
+      "path": "downloads/solvers/oertel.tar.xz",
+      "git_blob": "453d08b4874b5f024229b2fe4d502961cac3d508",
+      "bytes": 1200924,
+      "target": "satsuma-iter+kissat (verify exact entrypoint)"
+    },
+    {
+      "author": "biere",
+      "path": "downloads/solvers/biere.tar.xz",
+      "git_blob": "033228c5544f64cc2c6d07ea8f38e79562255b16",
+      "bytes": 8978608,
+      "target": "CaDiCaL 3.0 / sc2026, Kissat sc2026"
+    },
+    {
+      "author": "guo",
+      "path": "downloads/solvers/guo.tar.xz",
+      "git_blob": "597d4c0d3bef3006defc46c697660dec8b474ec6",
+      "bytes": 221672,
+      "target": "AE_kissat_HUCB and related entries"
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+name: SatSolv-X 2026 qualification input resolution
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+permissions:
+  contents: read
+jobs:
+  archive-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/x_resolve.py archives --output x-comparator-inventory.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x-comparator-inventory
+          path: x-comparator-inventory.json
+          if-no-files-found: warn
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/x_dataset.py
+      - run: python3 tools/x_resolve.py resolve --mode pilot --output x-resolve-pilot.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x-resolve-pilot
+          path: x-resolve-pilot.json
+          if-no-files-found: warn
+  resolve:
+    needs: pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/x_resolve.py resolve --mode shard --shard ${{ matrix.shard }} --output x-resolve-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x-resolve-shard-${{ matrix.shard }}
+          path: x-resolve-${{ matrix.shard }}.json
+  aggregate:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: x-resolve-shard-*
+          path: evidence
+          merge-multiple: true
+      - run: python3 tools/x_resolve.py aggregate --directory evidence --output x2026-resolved-training-validation.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x2026-resolved-training-validation
+          path: x2026-resolved-training-validation.json
