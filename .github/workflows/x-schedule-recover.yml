@@ -1,0 +1,37 @@
+name: SatSolv-X full scheduler evidence recovery
+on:
+  push:
+    branches: ['research/satsolv-x-next']
+    paths:
+      - '.github/workflows/x-schedule-recover.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 651f2db3ca72b61586d82c8dcf546543a5f09524
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49147759788
+          pattern: schedule-shard-*
+          path: evidence-run
+          merge-multiple: true
+      - run: |
+          test "$(git rev-parse HEAD)" = "651f2db3ca72b61586d82c8dcf546543a5f09524"
+          test "$(find evidence-run -maxdepth 1 -name 'schedule-*.json' | wc -l)" = 6
+          sha256sum evidence-run/schedule-*.json
+          python3 tools/x_schedule_full.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "651f2db3ca72b61586d82c8dcf546543a5f09524" --directory evidence-run --output schedule-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schedule-recovered-summary
+          path: schedule-summary.json
+          if-no-files-found: warn

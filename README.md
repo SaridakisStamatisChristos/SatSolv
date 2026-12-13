@@ -1,6 +1,6 @@
-# SatSolv — Core v19
+# SatSolv — Core X
 
-**Active baseline: Core v19.** See [current baseline, qualified invocation and CI policy](docs/active-baseline.md). Historical experimental sections below describe prior research, not active release candidates.
+**Active development baseline: SatSolv-X persistent CDCL/local-search cooperation.** The 30-case paired development screen recorded 17 verified solves (Kissat 4.0.4: 15), with PAR2 57.70 s versus 63.28 s. See [screened invocation, evidence and CI policy](docs/active-baseline.md). Repeatability and independent contemporary qualification remain open; CLI defaults are unchanged. Historical experimental sections below describe prior research, not active release candidates.
 
 SatSolv is a native C++20 CDCL SAT solver built around a falsifiable correctness contract: SAT answers are checked by an independent model evaluator, and certified UNSAT answers carry DRAT proofs for independent `drat-trim` verification.
 
@@ -100,7 +100,7 @@ Raw schema-4 JSON retains solver commands/stdout/stderr, exit codes, resource ou
 
 ## Known limitations
 
-The current solver intentionally avoids preprocessing/inprocessing whose proof steps are not implemented. Gzip CNF input is not yet supported. SatSolv is materially behind Kissat on solved-count coverage in the current public benchmark evidence, so performance engineering remains active even though independently checked SAT/UNSAT soundness evidence is strong. Final R7 acceptance additionally requires the hardened schema-4 full-corpus run to close without solver errors, crashes, or verification failures.
+The current solver intentionally avoids preprocessing/inprocessing whose proof steps are not implemented. Gzip CNF input is not yet supported. SatSolv-X leads pinned Kissat 4.0.4 on the frozen development screen, but general SOTA and statistical superiority remain unestablished. Performance engineering remains active; repeat and independent contemporary qualification are required. Final R7 acceptance additionally requires the hardened schema-4 full-corpus run to close without solver errors, crashes, or verification failures.
 
 
 ## Core v3 candidate

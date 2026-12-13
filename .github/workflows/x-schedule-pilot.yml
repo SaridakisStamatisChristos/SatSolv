@@ -1,0 +1,72 @@
+name: SatSolv-X decision-gap scheduler pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/x_certify.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-certification.json
+          python3 tools/x_feedback_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-feedback.json
+          python3 tools/x_schedule_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-schedule-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schedule-certification
+          path: |
+            x-certification.json
+            x-feedback.json
+            x-schedule-check.json
+  pilot:
+    needs: certify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+      - run: python3 tools/x_schedule_pilot.py prepare --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "$GITHUB_SHA" --shard "$SHARD" --binary build/satsolv --shard-manifest schedule-manifest.json --config schedule-config.json
+      - run: python3 tools/fetch_benchmarks.py --manifest schedule-manifest.json --dest benchmarks/cache
+      - run: python3 tools/mixed_campaign.py --manifest schedule-manifest.json --config schedule-config.json --root benchmarks/cache --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --time-limit 60 --verification-time-limit 300 --memory-gib 4 --seed 1 --order-offset "$SHARD" --minimum-solves 0 --output "schedule-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schedule-shard-${{ matrix.shard }}
+          path: schedule-${{ matrix.shard }}.json
+  aggregate:
+    needs: pilot
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: schedule-shard-*
+          path: evidence-run
+          merge-multiple: true
+      - run: python3 tools/x_schedule_pilot.py aggregate --manifest benchmarks/competition_manifest.json --baseline evidence/core-v19-baseline.json --x-baseline evidence/core-x-baseline.json --commit "$GITHUB_SHA" --directory evidence-run --output schedule-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schedule-summary
+          path: schedule-summary.json

@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "baseline": "SatSolv-X cooperation",
+  "status": "active development baseline; singleton competitive screen passed, repeat/holdout qualification outstanding",
+  "source_commit": "32170ca5d990bd43468564a710b2d10b04a85203",
+  "tested_merge_commit": "fbdf4d07dcc2c21cebf7c3b61576ac33f0624780",
+  "tested_tree": "ff526b1d8f60be42661cc8fc800049e03d80f12d",
+  "prior_main": "52557720bc87ed93596c49fe356ce3a4ade06618",
+  "prior_qualified_v19": "6fc20a222624403506035fe04a64a0908da65944",
+  "run_id": 49135166547,
+  "standard_ci": 49135166563,
+  "summary_artifact": 16686842332,
+  "summary_zip_sha256": "968b369aa8861d8cff94a4f81c16daf5c1691891906e340e992857e614eb0d55",
+  "shard_artifacts": [
+    16684999781,
+    16686416797,
+    16687400907,
+    16685589967,
+    16685798932,
+    16686120181
+  ],
+  "instances": 30,
+  "observations": 270,
+  "solver_seconds": 60,
+  "checker_seconds": 300,
+  "memory_gib": 4,
+  "seed": 1,
+  "flags": [
+    "--experimental-target-phases",
+    "--search-warmup",
+    "1000000",
+    "--experimental-fast-core",
+    "--experimental-literal-cache",
+    "--experimental-parity-lrat",
+    "--experimental-parity-or-collapse",
+    "--experimental-parity-cardinality",
+    "--experimental-parity-sparse-hall",
+    "--experimental-local-walk",
+    "--experimental-split-probe",
+    "--experimental-quotient-reach",
+    "--experimental-specialized-hotpath",
+    "--experimental-walk-tick-trigger",
+    "--experimental-walk-reduced",
+    "--experimental-x-cooperate"
+  ],
+  "metrics": {
+    "cooperate": {
+      "solved": 17,
+      "par2": 57.69906389803334
+    },
+    "v41": {
+      "solved": 15,
+      "par2": 62.595099011433334
+    },
+    "plain": {
+      "solved": 15,
+      "par2": 62.73216884726666
+    },
+    "kissat": {
+      "solved": 15,
+      "par2": 63.282791605533326
+    },
+    "v22": {
+      "solved": 15,
+      "par2": 63.45356596923333
+    },
+    "inprocess": {
+      "solved": 15,
+      "par2": 63.63055210163332
+    },
+    "branch": {
+      "solved": 15,
+      "par2": 63.65556862616667
+    },
+    "retention": {
+      "solved": 15,
+      "par2": 64.63868913623332
+    },
+    "restarts": {
+      "solved": 14,
+      "par2": 67.16551347936665
+    }
+  },
+  "gains_vs_paired_native_controls": [
+    "stb_792_333.apx_1_DS-ST.cnf",
+    "SCPC-800-43.cnf"
+  ],
+  "losses_vs_paired_native_controls": [],
+  "losses_vs_historical_v19": [],
+  "retention_gate": true,
+  "successor_gate": true,
+  "strict_kissat_numerical_superiority": true,
+  "eligible_for_confirmation": true,
+  "paired_nonregression_established": false,
+  "promotion_authorized_by_screen": false,
+  "owner_directed_consolidation": true,
+  "general_sota_established": false,
+  "diagnostics": {
+    "commit": "39d6d3f1bd102280ce5b600b9a86309883993954",
+    "run": 49136407185,
+    "artifact": 16685661443
+  },
+  "qualification": {
+    "commit": "9f7918359a52f0b9e4342acf79c1c25db851b974",
+    "run": 49136663377,
+    "training_validation_resolved": 166,
+    "final_reserved": 167
+  }
+}

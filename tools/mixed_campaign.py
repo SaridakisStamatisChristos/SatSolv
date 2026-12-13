@@ -11,7 +11,7 @@ import platform
 import tempfile
 from pathlib import Path
 import benchmark
-from proof_formats import verify_native_unsat
+from proof_formats import verify_native_unsat, lrat_authorized
 
 
 def validate_record(record, expected):
@@ -147,7 +147,7 @@ def main():
                         verified=False;verification['format_error']='unexpected SAT proof format'
                 elif result == 'UNSAT':
                     if arm['kind']=='satsolv':
-                        verified,verification=verify_native_unsat(verifier,a.lrat_check.resolve(),cnf,proof,a.verification_time_limit,record.get('stats',{}),'--experimental-parity-lrat' in arm['flags'])
+                        verified,verification=verify_native_unsat(verifier,a.lrat_check.resolve(),cnf,proof,a.verification_time_limit,record.get('stats',{}),lrat_authorized(arm['flags'],record.get('stats',{})))
                     else:
                         verified,verification=benchmark.verify_unsat(verifier,cnf,proof,a.verification_time_limit)
                         verification['proof_format']='drat'

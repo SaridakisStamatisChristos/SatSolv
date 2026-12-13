@@ -1225,6 +1225,18 @@ void Solver::write_binary_literal(int lit) {
 void Solver::log_record(const std::vector<int>& clause, bool deletion) {
     if (!proof_enabled_) return;
     ProfileScope profile(*this, ProfilePhase::Proof);
+    if(config_.x_proof_byte_cap){
+        if(stats_.proof_bytes>config_.x_proof_byte_cap)throw ProofBudgetExceeded{};
+        const auto left=config_.x_proof_byte_cap-stats_.proof_bytes;
+        if(left<2||clause.size()>(left-2)/5){
+            std::uint64_t bytes=2;
+            for(int lit:clause){
+                std::uint64_t x=2ULL*static_cast<std::uint64_t>(lit<0?-static_cast<std::int64_t>(lit):lit)+(lit<0?1ULL:0ULL);
+                do{++bytes;x>>=7U;}while(x);
+            }
+            if(bytes>left)throw ProofBudgetExceeded{};
+        }
+    }
     append_proof_byte(deletion ? 'd' : 'a');
     for (int lit : clause) write_binary_literal(lit);
     append_proof_byte('\0');
@@ -1248,7 +1260,7 @@ std::uint64_t Solver::luby(std::uint64_t index) {
     return 1ULL << seq;
 }
 
-SolveOutput Solver::solve(const Formula& formula, const std::optional<std::filesystem::path>& proof_path) {
+SolveOutput Solver::solve(const Formula& formula, const std::optional<std::filesystem::path>& proof_path) try {
     start_time_ = std::chrono::steady_clock::now();
     if (formula.variables < 0 || formula.variables > std::numeric_limits<int>::max()/2)
         throw std::invalid_argument("invalid formula variable count");
@@ -1279,6 +1291,16 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         stats_.cardinality_rows=parity.cardinality_rows;stats_.cardinality_columns=parity.cardinality_columns;stats_.cardinality_kind=parity.cardinality_kind;
         stats_.parity_attempted_records=parity.attempted_records;stats_.parity_attempted_literals=parity.attempted_literals;
         if(proof_path&&config_.parity_lrat_output){
+            // Decimal LRAT writer: conservative bound includes IDs, signs,
+            // separators, hints and deletions. Never start an oversized proof.
+            if(config_.x_proof_byte_cap){
+                std::uint64_t left=config_.x_proof_byte_cap;
+                const auto charge=[&](std::uint64_t n){if(n>left/32)throw ProofBudgetExceeded{};left-=32*n;};
+                for(std::size_t i=0;i<parity.proof.size();++i){
+                    charge(4);charge(parity.proof[i].size());charge(parity.hints[i].size());
+                }
+                for(const auto& d:parity.deletions){(void)d;charge(5);}
+            }
             stats_.proof_bytes=write_parity_lrat(parity,formula.clauses.size(),*proof_path);
             stats_.proof_is_lrat=true;
         }else if(proof_path){
@@ -1459,6 +1481,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             std::uint64_t walk_poll=0;
             std::optional<PersistentWalk> x_walk;
             std::uint64_t x_next_walk=std::min<std::uint64_t>(8192,config_.walk_start_conflicts), x_revision=0;
+            std::uint64_t x_next_walk_decisions=std::numeric_limits<std::uint64_t>::max();
             double x_walk_seconds=0.0;
             const double x_time_cap=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
             if(config_.x_cooperate && config_.local_walk && config_.walk_budget)x_walk.emplace(formula,config_.seed);
@@ -1470,7 +1493,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
-                if(x_walk && !x_walk->finished() && stats_.walk_attempts<8 && stats_.conflicts>=x_next_walk && x_walk_seconds<x_time_cap && x_walk->work()<config_.walk_budget){
+                if(x_walk && !x_walk->finished() && stats_.walk_attempts<8 &&
+                   (stats_.conflicts>=x_next_walk || (config_.x_walk_decision_gap && stats_.walk_attempts && stats_.decisions>=x_next_walk_decisions)) &&
+                   x_walk_seconds<x_time_cap && x_walk->work()<config_.walk_budget){
+                    if(stats_.conflicts<x_next_walk)++stats_.x_decision_triggers;
                     ProfileScope lane(*this,ProfilePhase::Heuristics);
                     const auto now=std::chrono::steady_clock::now();
                     const auto remaining=config_.walk_budget-x_walk->work();
@@ -1483,16 +1509,25 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     const auto reserve=std::min<std::uint64_t>(burst/8,static_cast<std::uint64_t>(formula.variables)+1);
                     auto walk=x_walk->advance(saved_phase_,cap-reserve,stop);
                     if(!walk.found && !stop() && x_walk->revision()>x_revision && walk.best_unsat<=walk.initial_unsat/2 && x_walk->charge_feedback(cap)){
-                        const auto& hint=x_walk->hint();
-                        const auto end=std::min(hint.size(),saved_phase_.size());
-                        for(std::size_t v=1;v<end;++v)if(decision_enabled_[v] && saved_phase_[v]!=hint[v]){saved_phase_[v]=hint[v];++stats_.x_feedback_variables;}
-                        x_revision=x_walk->revision();++stats_.x_feedback;
+                        // Both arms consume the same charged handoff and revision.
+                        // Only the writes to CDCL saved phases differ.
+                        if(!config_.x_no_feedback){
+                            const auto& hint=x_walk->hint();
+                            const auto end=std::min(hint.size(),saved_phase_.size());
+                            for(std::size_t v=1;v<end;++v)if(decision_enabled_[v] && saved_phase_[v]!=hint[v]){saved_phase_[v]=hint[v];++stats_.x_feedback_variables;}
+                            ++stats_.x_feedback;
+                        }
+                        x_revision=x_walk->revision();
                     }
                     stats_.walk_work=x_walk->work();stats_.walk_flips=walk.flips;
                     stats_.walk_initial_unsat=walk.initial_unsat;stats_.walk_best_unsat=walk.best_unsat;
                     x_walk_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-now).count();
                     const auto spacing=32768ULL;const auto limit=std::numeric_limits<std::uint64_t>::max();
                     x_next_walk=stats_.conflicts>limit-spacing?limit:stats_.conflicts+spacing;
+                    if(config_.x_walk_decision_gap){
+                        const auto gap=config_.x_walk_decision_gap;
+                        x_next_walk_decisions=gap>limit-stats_.decisions?limit:stats_.decisions+gap;
+                    }
                     if(walk.found){stats_.walk_found=1;original_walk_model=true;output.result=SolveResult::Sat;output.model=std::move(walk.model);break;}
                 }
                 if(!config_.x_cooperate&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&
@@ -1657,6 +1692,15 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     stats_.solve_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count();
     output.stats = stats_;
     return output;
+} catch(const ProofBudgetExceeded&){
+    if(proof_enabled_){
+        flush_proof();proof_.flush();
+        if(!proof_)throw std::runtime_error("proof budget flush failed");
+        proof_.close();if(proof_.fail())throw std::runtime_error("proof budget close failed");
+        proof_enabled_=false;
+    }
+    stats_.proof_budget_stop=1;stats_.solve_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start_time_).count();
+    return SolveOutput{SolveResult::Unknown,{},stats_};
 }
 
 } // namespace satsolv
