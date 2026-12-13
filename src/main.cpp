@@ -48,6 +48,7 @@ void usage(std::ostream& os) {
           "  --experimental-x-branch mode-dependent EVSIDS and phase policy\n"
           "  --experimental-x-cooperate persistent bounded CDCL/local search\n"
           "  --experimental-x-no-feedback ablate cooperation phase writes only\n"
+          "  --x-walk-decision-gap <n> experimental additional slice trigger; 0 disables\n"
           "  --experimental-x-retention utility-per-cost learned clause ranking\n"
           "  --experimental-x-inprocess yield-adaptive split probe backoff\n"
           "  --experimental-specialized-hotpath compile-time telemetry/analysis specialization\n"
@@ -195,6 +196,7 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"x_feedback\": " << s.x_feedback << ",\n"
         << "  \"x_feedback_variables\": " << s.x_feedback_variables << ",\n"
         << "  \"x_probe_backoffs\": " << s.x_probe_backoffs << ",\n"
+        << "  \"x_decision_triggers\": " << s.x_decision_triggers << ",\n"
         << "  \"x_utility_reductions\": " << s.x_utility_reductions << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
         << "  \"walk_trigger_conflicts\": " << s.walk_trigger_conflicts << ",\n"
@@ -280,7 +282,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
-            if (arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
+            if (arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
                 if (arg == "--proof") proof = std::filesystem::path(value);
@@ -296,6 +298,7 @@ int main(int argc, char** argv) {
                 else if (arg == "--walk-start-ticks") config.walk_start_ticks = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-budget") config.walk_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--walk-start-conflicts") config.walk_start_conflicts = integer_option<std::uint64_t>(value, arg);
+                else if (arg == "--x-walk-decision-gap") config.x_walk_decision_gap = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--deep-minimize-budget") config.deep_minimize_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--parity-budget") config.parity_budget = integer_option<std::uint64_t>(value, arg);
                 else if (arg == "--bva-budget") config.bva_budget = integer_option<std::uint64_t>(value, arg);

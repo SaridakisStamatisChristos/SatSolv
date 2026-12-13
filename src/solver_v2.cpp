@@ -1459,6 +1459,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             std::uint64_t walk_poll=0;
             std::optional<PersistentWalk> x_walk;
             std::uint64_t x_next_walk=std::min<std::uint64_t>(8192,config_.walk_start_conflicts), x_revision=0;
+            std::uint64_t x_next_walk_decisions=std::numeric_limits<std::uint64_t>::max();
             double x_walk_seconds=0.0;
             const double x_time_cap=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
             if(config_.x_cooperate && config_.local_walk && config_.walk_budget)x_walk.emplace(formula,config_.seed);
@@ -1470,7 +1471,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
-                if(x_walk && !x_walk->finished() && stats_.walk_attempts<8 && stats_.conflicts>=x_next_walk && x_walk_seconds<x_time_cap && x_walk->work()<config_.walk_budget){
+                if(x_walk && !x_walk->finished() && stats_.walk_attempts<8 &&
+                   (stats_.conflicts>=x_next_walk || (config_.x_walk_decision_gap && stats_.walk_attempts && stats_.decisions>=x_next_walk_decisions)) &&
+                   x_walk_seconds<x_time_cap && x_walk->work()<config_.walk_budget){
+                    if(stats_.conflicts<x_next_walk)++stats_.x_decision_triggers;
                     ProfileScope lane(*this,ProfilePhase::Heuristics);
                     const auto now=std::chrono::steady_clock::now();
                     const auto remaining=config_.walk_budget-x_walk->work();
@@ -1498,6 +1502,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     x_walk_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-now).count();
                     const auto spacing=32768ULL;const auto limit=std::numeric_limits<std::uint64_t>::max();
                     x_next_walk=stats_.conflicts>limit-spacing?limit:stats_.conflicts+spacing;
+                    if(config_.x_walk_decision_gap){
+                        const auto gap=config_.x_walk_decision_gap;
+                        x_next_walk_decisions=gap>limit-stats_.decisions?limit:stats_.decisions+gap;
+                    }
                     if(walk.found){stats_.walk_found=1;original_walk_model=true;output.result=SolveResult::Sat;output.model=std::move(walk.model);break;}
                 }
                 if(!config_.x_cooperate&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts&&

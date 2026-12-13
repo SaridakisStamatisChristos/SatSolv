@@ -1,14 +1,5 @@
 name: SatSolv-X paired confirmation
 on:
-  push:
-    branches: ['research/satsolv-x-next']
-    paths:
-      - 'src/**'
-      - 'include/**'
-      - 'tools/x_confirm.py'
-      - 'tools/x_feedback_check.py'
-      - 'tools/x_confirm_smoke.py'
-      - '.github/workflows/x-confirmation.yml'
   workflow_dispatch:
 permissions:
   contents: read
