@@ -60,6 +60,35 @@ def main():
         for options in (['--experimental-x-compact'],['--no-congruence'],['--experimental-x-hybrid']):
             s,_=run(options+['--x-proof-byte-cap','1'],0,'proof-budget')
             assert s['proof_budget_stop']==1 and s['proof_bytes']<=1
+        # A binary DRAT empty-clause record occupies exactly two bytes.
+        s,_=run(['--experimental-x-compact','--x-proof-byte-cap','2'],20,'proof-budget-exact')
+        assert s['proof_bytes']==2 and s['proof_budget_stop']==0
+        # Trigger the actual Hybrid selector with a synthetic header at its
+        # 1.5 GiB estimate boundary. Empty clause avoids huge model output.
+        # This is a correctness diagnostic, not a competition measurement.
+        formula(12*1024**2,[[]])
+        s,_=run(['--experimental-x-hybrid'],20,'hybrid-compact-route')
+        assert s['hybrid_route']==2 and s['compact_path']==1
+        assert s['hybrid_estimated_bytes']>=1536*1024**2
+        # Output paths must never alias the input or each other. Validate
+        # preservation of original bytes for every native mode.
+        formula(1,[[1],[-1]])
+        original=cnf.read_bytes()
+        alias=root/'hardlink.cnf'
+        alias.hardlink_to(cnf)
+        collision=root/'same-output'
+        for flags in ([],['--experimental-x-compact'],['--experimental-x-hybrid']):
+            for options in (['--proof',str(cnf)],['--proof',str(alias)],
+                            ['--stats-json',str(cnf)],['--stats-json',str(alias)],
+                            ['--proof',str(collision),'--stats-json',str(collision)]):
+                r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),*flags,*options],30,0 if a.sanitizer else 4*1024**3)
+                assert r['exit_code']==2 and not r['stdout'].strip() and cnf.read_bytes()==original and not collision.exists(),r
+                rows.append({'case':'output-alias-rejected','exit':2,'verified':False})
+        # Requested statistics IO failure must not publish a definitive result.
+        for flags in ([],['--experimental-x-compact'],['--experimental-x-hybrid']):
+            r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),*flags,'--stats-json',str(root/'missing-dir'/'stats.json')],30,0 if a.sanitizer else 4*1024**3)
+            assert r['exit_code']==3 and not r['stdout'].strip(),r
+            rows.append({'case':'stats-io-failure','exit':3,'verified':False})
     a.output.write_text(json.dumps({'status':'PASS','rows':rows,'gc_cycles':gc,'deleted':deleted,'minimized':minimized},indent=2)+'\n')
     print('PASS hybrid certification',len(rows),'observations;',gc,'GC cycles;',deleted,'deleted;',minimized,'minimized literals')
 if __name__=='__main__':main()

@@ -18,3 +18,7 @@ Build Release and Debug with CMake; for Debug add -DSATSOLV_ENABLE_SANITIZERS=ON
 ## Next executable action
 
 Find the CI run for the commit introducing this document, inspect every job and artifact, repair any failure with a concrete reproducer, then close outstanding M3 audit gates before M4. Do not retry unchanged failures. The 60 s / 4 GiB / 2 GiB / 300 s competitive contract remains frozen. Do not access final holdout until M9 pre-registration.
+
+## M3 follow-up: output identity and automatic Compact route
+
+Initial M3 checkpoint 00f7838b9954c33ede829ebd09574a8393478360 triggered ordinary CI 49164932330. Its release Compact/Hybrid step and differential job were observed successful; sanitizer run not yet complete when the follow-up was prepared. Source inspection identified that stats could overwrite a proof when their output paths alias; Compact also opens proof before reading input, allowing an aliased proof to truncate input. Reject input/proof/statistics aliasing (including existing hardlinks), recheck before stats emission, check stats close, and emit the definitive CLI status only after requested stats IO succeeds. No solver search policy changed. Regression coverage includes all three native modes, proof exact-boundary acceptance, real Hybrid automatic Compact routing on a synthetic empty-clause instance, and IO failure. These changes remain unverified until the follow-up CI completes. Concurrent external path replacement is outside the single-process path identity guarantee.

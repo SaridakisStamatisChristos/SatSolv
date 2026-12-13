@@ -31,6 +31,24 @@ double time_option(const std::string& value) {
     } catch (const std::out_of_range&) { throw std::invalid_argument("time limit out of range"); }
 }
 
+// Reject aliases before any output is opened. Existing hardlinks and
+// symlinks are covered by equivalent; normalized absolute paths cover
+// not-yet-created outputs. This is not a defense against concurrent renames.
+bool same_file(const std::filesystem::path& a,const std::filesystem::path& b) {
+    std::error_code ec;
+    if(std::filesystem::equivalent(a,b,ec))return true;
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(a))==
+           std::filesystem::weakly_canonical(std::filesystem::absolute(b));
+}
+
+void require_distinct_paths(const std::filesystem::path& input,
+                            const std::optional<std::filesystem::path>& proof,
+                            const std::optional<std::filesystem::path>& stats) {
+    if((proof&&same_file(input,*proof))||(stats&&same_file(input,*stats))||
+       (proof&&stats&&same_file(*proof,*stats)))
+        throw std::invalid_argument("CNF input, proof and statistics must use distinct files");
+}
+
 void usage(std::ostream& os) {
     os << "SatSolv 0.3.0\n"
           "Usage: satsolv <instance.cnf> [options]\n"
@@ -283,6 +301,8 @@ void write_stats_json(const std::filesystem::path& path,
     out << "}\n}\n";
     out.flush();
     if (!out) throw std::runtime_error("stats JSON output failed");
+    out.close();
+    if (out.fail()) throw std::runtime_error("stats JSON close failed");
 }
 
 } // namespace
@@ -393,6 +413,7 @@ int main(int argc, char** argv) {
             input = arg;
         }
         if (input.empty()) throw std::invalid_argument("missing CNF input path");
+        require_distinct_paths(input,proof,stats_json);
 
         if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
@@ -438,6 +459,11 @@ int main(int argc, char** argv) {
             return solver.solve(formula,proof);
         }();
         if(hybrid){result.stats.hybrid_route=compact?2:1;result.stats.hybrid_estimated_bytes=estimate;}
+        // Recheck after proof creation (including aliases resolved only after
+        // creation on case-insensitive filesystems). Do not publish a result
+        // before successful completion of requested certificate/telemetry IO.
+        require_distinct_paths(input,proof,stats_json);
+        if (stats_json) write_stats_json(*stats_json, result, parse_seconds, config.seed);
         if (result.result == satsolv::SolveResult::Sat) {
             std::cout << "s SATISFIABLE\n";
             std::cout << "v";
@@ -472,8 +498,6 @@ int main(int argc, char** argv) {
                       << "c max_trail " << s.max_trail << "\n"
                       << "c proof_bytes " << s.proof_bytes << "\n";
         }
-        if (stats_json) write_stats_json(*stats_json, result, parse_seconds, config.seed);
-
         if (result.result == satsolv::SolveResult::Sat) return 10;
         if (result.result == satsolv::SolveResult::Unsat) return 20;
         return 0;
