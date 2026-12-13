@@ -1479,7 +1479,9 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     const auto deadline=now+std::chrono::duration<double>(std::min(x_time_cap-x_walk_seconds,x_time_cap/8));
                     const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
                     ++stats_.walk_attempts;stats_.walk_trigger_kind=4;stats_.walk_trigger_conflicts=stats_.conflicts;
-                    auto walk=x_walk->advance(saved_phase_,cap,stop);
+                    // Reserve a small part of this burst for a possible phase handoff.
+                    const auto reserve=std::min<std::uint64_t>(burst/8,static_cast<std::uint64_t>(formula.variables)+1);
+                    auto walk=x_walk->advance(saved_phase_,cap-reserve,stop);
                     if(!walk.found && !stop() && x_walk->revision()>x_revision && walk.best_unsat<=walk.initial_unsat/2 && x_walk->charge_feedback(cap)){
                         const auto& hint=x_walk->hint();
                         const auto end=std::min(hint.size(),saved_phase_.size());
