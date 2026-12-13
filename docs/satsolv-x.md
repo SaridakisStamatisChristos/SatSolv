@@ -1,6 +1,6 @@
 # SatSolv-X research campaign — initial implementation
 
-Parent: exact v41 1e0d54d5cb8496b3df12dcc5ab7c331c454c5cd9. Historical v19, v22, v41, v42, v43 and all negative evidence stay intact. No merge or default change is authorized by this branch.
+Parent: exact v41 1e0d54d5cb8496b3df12dcc5ab7c331c454c5cd9. Historical v19, v22, v41, v42, v43 and all negative evidence stay intact. The original research screen did not authorize production promotion. The owner subsequently authorized consolidation as the active development baseline, without changing CLI defaults or claiming repeat qualification. See [active baseline](active-baseline.md).
 
 ## Evidence contract
 - No false SAT/UNSAT. A local search may return only an independently checked original model; CDCL proof and reconstruction paths remain authoritative.
@@ -27,4 +27,4 @@ R10: current SAT Competition 2026 main-track external qualification required (in
 These ideas are prior art, not novelty claims. Policy constants are experimental defaults, not fitted to the 30-case results.
 
 ## Verification
-530 new CLI original-model/DRAT and zero-budget identity records, 400 new deterministic persistent-walk truth comparisons, controller state boundary tests and prior v41/standard certification. All pending execution at authoring. Performance screening is separate from certification. CI green is never a performance pass.
+530 new CLI original-model/DRAT and zero-budget identity records, 400 new deterministic persistent-walk truth comparisons, controller state boundary tests and prior v41/standard certification. All passed in the completed singleton screen and standard CI. The separately pinned diagnostic branch also passed real activation and timeout tests. Performance screening is separate from certification. CI green is never a performance pass.

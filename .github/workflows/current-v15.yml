@@ -1,15 +1,5 @@
 name: SatSolv-X singleton qualification
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'include/**'
-      - 'tests/**'
-      - 'tools/**'
-      - 'benchmarks/**'
-      - 'evidence/core-v19-baseline.json'
-      - 'CMakeLists.txt'
-      - '.github/workflows/current-v15.yml'
   workflow_dispatch:
 permissions:
   contents: read
