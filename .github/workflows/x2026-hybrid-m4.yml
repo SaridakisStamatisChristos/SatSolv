@@ -1,0 +1,75 @@
+name: SatSolv-X M4 exposed contemporary Hybrid replay
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'tools/x2026_hybrid_m4.py'
+      - 'tools/x2026_hybrid_m4_test.py'
+      - 'tools/check_model_stream.py'
+      - 'tools/check_model_stream_test.py'
+      - 'benchmarks/x2026-hybrid-pilot.json'
+      - '.github/workflows/x2026-hybrid-m4.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        split: [train,validation]
+    env:
+      SPLIT: ${{ matrix.split }}
+      NATIVE: e1efdc597085fa5e368ca460ed2bb4aec31012df
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          git fetch origin "$NATIVE"
+          git worktree add --detach /tmp/native "$NATIVE"
+          test "$(git -C /tmp/native rev-parse HEAD)" = "$NATIVE"
+          cmake -S /tmp/native -B /tmp/native/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/native/build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          cargo install veripb --version '=3.0.2' --locked --root /tmp/veripb-3.0.2
+          python3 -m py_compile tools/x2026_hybrid_m4.py tools/check_model_stream.py
+          python3 tools/check_model_stream_test.py
+          python3 tools/x2026_hybrid_m4_test.py
+          printf 's SATISFIABLE\nv 1 0\n' > /tmp/model
+          printf 'p cnf 1 1\n1 0\n' > /tmp/formula
+          python3 tools/check_model_stream.py /tmp/formula /tmp/model
+          printf 'p cnf 1 1\n-1 0\n' > /tmp/formula
+          if python3 tools/check_model_stream.py /tmp/formula /tmp/model; then exit 1; fi
+          python3 tools/x2026_hybrid_m4.py run --split "$SPLIT" --binary /tmp/native/build/satsolv --native-root /tmp/native --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --veripb /tmp/veripb-3.0.2/bin/veripb --output "$SPLIT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x2026-m4-${{ matrix.split }}
+          path: ${{ matrix.split }}/
+          if-no-files-found: warn
+  aggregate:
+    if: always() && !cancelled()
+    needs: compare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: x2026-m4-train
+          path: results/train
+      - uses: actions/download-artifact@v4
+        with:
+          name: x2026-m4-validation
+          path: results/validation
+      - run: python3 tools/x2026_hybrid_m4.py aggregate --directory results --output m4-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x2026-hybrid-m4-summary
+          path: development-summary.json
