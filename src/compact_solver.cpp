@@ -54,10 +54,13 @@ class PackedSolver {
     void log(const std::vector<int>& row,bool deletion=false){
         if(!proving_)return;
         if(cfg_.x_proof_byte_cap){
-            std::uint64_t bytes=2;
-            for(int l:row){U x=2U*static_cast<U>(var(l))+static_cast<U>(l<0);do{++bytes;x>>=7U;}while(x);}
-            if(stats_.proof_bytes>cfg_.x_proof_byte_cap||bytes>cfg_.x_proof_byte_cap-stats_.proof_bytes)
-                throw ProofBudgetExceeded{};
+            if(stats_.proof_bytes>cfg_.x_proof_byte_cap)throw ProofBudgetExceeded{};
+            const auto left=cfg_.x_proof_byte_cap-stats_.proof_bytes;
+            if(left<2||row.size()>(left-2)/5){
+                std::uint64_t bytes=2;
+                for(int l:row){U x=2U*static_cast<U>(var(l))+static_cast<U>(l<0);do{++bytes;x>>=7U;}while(x);}
+                if(bytes>left)throw ProofBudgetExceeded{};
+            }
         }
         byte(deletion?'d':'a');
         for(int l:row){
@@ -108,10 +111,23 @@ class PackedSolver {
         lits_.reserve(3*reserve+4*slack);
         if(cfg_.seed!=1)for(int v=1;v<=n_;++v)phase_[static_cast<std::size_t>(v)]=static_cast<std::int8_t>(mix(cfg_.seed^static_cast<std::uint64_t>(v))&1U);
     }
-    static int integer(std::string_view s){
-        int v=0;const auto [p,ec]=std::from_chars(s.data(),s.data()+s.size(),v);
-        if(ec!=std::errc{}||p!=s.data()+s.size())throw ParseError("invalid compact DIMACS integer");
-        return v;
+    static bool space(char c) noexcept {return c==' '||c=='\t'||c=='\r'||c=='\n';}
+    static bool normalize(std::vector<int>& row){
+        if(row.size()==2){
+            if(row[0]==-row[1])return false;
+            if(row[0]==row[1])row.pop_back();
+            else if(row[0]>row[1])std::swap(row[0],row[1]);
+            return true;
+        }
+        if(row.size()<=1)return true;
+        if(row.size()==3){
+            if(row[0]>row[1])std::swap(row[0],row[1]);
+            if(row[1]>row[2])std::swap(row[1],row[2]);
+            if(row[0]>row[1])std::swap(row[0],row[1]);
+        }else std::sort(row.begin(),row.end());
+        row.erase(std::unique(row.begin(),row.end()),row.end());
+        for(int x:row)if(x<0&&std::binary_search(row.begin(),row.end(),-x))return false;
+        return true;
     }
     bool parse(const std::filesystem::path& path){
         std::ifstream in(path);if(!in)throw ParseError("cannot open CNF");
@@ -129,27 +145,23 @@ class PackedSolver {
                 declared=static_cast<int>(c);init(static_cast<int>(v),declared);header=true;continue;
             }
             if(!header)throw ParseError("clause before header");
-            const std::string_view rest(line);std::size_t i=first;
-            while(i<rest.size()){
-                const auto e=rest.find_first_of(" \t\r\n",i),end=e==std::string_view::npos?rest.size():e;
-                const int l=integer(rest.substr(i,end-i));
+            const char* i=line.data()+first;const char* end=line.data()+line.size();
+            while(i<end){
+                int l=0;const auto [p,ec]=std::from_chars(i,end,l);
+                if(ec!=std::errc{}||p==i||(p<end&&!space(*p)))throw ParseError("invalid compact DIMACS integer");
                 if(l){
                     if(l==std::numeric_limits<int>::min()||var(l)>n_)throw ParseError("literal outside header");
                     row.push_back(l);
                 }else{
                     if(++count>static_cast<std::size_t>(declared))throw ParseError("too many clauses");
-                    std::sort(row.begin(),row.end());
-                    row.erase(std::unique(row.begin(),row.end()),row.end());
-                    bool taut=false;
-                    for(int x:row)if(x<0&&std::binary_search(row.begin(),row.end(),-x)){taut=true;break;}
-                    if(!taut){
+                    if(normalize(row)){
                         const auto c=append(row);
                         if(row.empty())root_bad_=true;
                         else if(row.size()==1&&!enqueue(row[0],static_cast<int>(c)))root_bad_=true;
                     }
                     row.clear();
                 }
-                i=rest.find_first_not_of(" \t\r\n",end);
+                i=p;while(i<end&&space(*i))++i;
                 if(poll())return false;
             }
         }
@@ -411,12 +423,17 @@ public:
     }
     SolveOutput solve(const std::filesystem::path& input,const std::optional<std::filesystem::path>& proof) try {
         if(proof){proof_.open(*proof,std::ios::binary|std::ios::trunc);if(!proof_)throw std::runtime_error("cannot open compact proof");proving_=true;}
-        if(!parse(input))return finish(SolveResult::Unknown);
+        const auto parse_start=Clock::now();
+        const bool parsed=parse(input);
+        stats_.compact_parse_ns=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-parse_start).count());
+        if(!parsed)return finish(SolveResult::Unknown);
         if(root_bad_)return finish(SolveResult::Unsat);
         int conflict=propagate();
         if(conflict==-2)return finish(SolveResult::Unknown);
         if(conflict>=0)return finish(SolveResult::Unsat);
+        const auto probe_start=Clock::now();
         const int probe=lucky();
+        stats_.compact_probe_ns=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-probe_start).count());
         if(probe==-2)return finish(SolveResult::Unknown);
         if(probe==1)return finish(SolveResult::Sat);
         if(!init_heap())return finish(SolveResult::Unknown);

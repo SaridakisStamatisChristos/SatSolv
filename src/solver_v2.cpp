@@ -1226,12 +1226,16 @@ void Solver::log_record(const std::vector<int>& clause, bool deletion) {
     if (!proof_enabled_) return;
     ProfileScope profile(*this, ProfilePhase::Proof);
     if(config_.x_proof_byte_cap){
-        std::uint64_t bytes=2;
-        for(int lit:clause){
-            std::uint64_t x=2ULL*static_cast<std::uint64_t>(lit<0?-static_cast<std::int64_t>(lit):lit)+(lit<0?1ULL:0ULL);
-            do{++bytes;x>>=7U;}while(x);
+        if(stats_.proof_bytes>config_.x_proof_byte_cap)throw ProofBudgetExceeded{};
+        const auto left=config_.x_proof_byte_cap-stats_.proof_bytes;
+        if(left<2||clause.size()>(left-2)/5){
+            std::uint64_t bytes=2;
+            for(int lit:clause){
+                std::uint64_t x=2ULL*static_cast<std::uint64_t>(lit<0?-static_cast<std::int64_t>(lit):lit)+(lit<0?1ULL:0ULL);
+                do{++bytes;x>>=7U;}while(x);
+            }
+            if(bytes>left)throw ProofBudgetExceeded{};
         }
-        if(stats_.proof_bytes>config_.x_proof_byte_cap||bytes>config_.x_proof_byte_cap-stats_.proof_bytes)throw ProofBudgetExceeded{};
     }
     append_proof_byte(deletion ? 'd' : 'a');
     for (int lit : clause) write_binary_literal(lit);

@@ -215,6 +215,8 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"proof_budget_stop\": " << s.proof_budget_stop << ",\n"
         << "  \"hybrid_route\": " << s.hybrid_route << ",\n"
         << "  \"hybrid_estimated_bytes\": " << s.hybrid_estimated_bytes << ",\n"
+        << "  \"compact_parse_ns\": " << s.compact_parse_ns << ",\n"
+        << "  \"compact_probe_ns\": " << s.compact_probe_ns << ",\n"
         << "  \"x_decision_triggers\": " << s.x_decision_triggers << ",\n"
         << "  \"x_utility_reductions\": " << s.x_utility_reductions << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
@@ -394,6 +396,7 @@ int main(int argc, char** argv) {
 
         if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
+        if((compact||hybrid)&&(!config.compact_gc_clauses||config.compact_gc_clauses>2000000))throw std::invalid_argument("invalid compact GC interval");
         std::uint64_t estimate=0;
         if(hybrid){
             // Conservative byte estimate of historical input, descriptors,
