@@ -1,16 +1,5 @@
 name: SatSolv-X hybrid memory and retention qualification
 on:
-  push:
-    branches: ['research/satsolv-x-next']
-    paths:
-      - 'tools/x_hybrid_check.py'
-      - 'tools/x_hybrid_pilot.py'
-      - 'tools/x_hybrid_full.py'
-      - '.github/workflows/x-hybrid.yml'
-      - 'src/compact_solver.cpp'
-      - 'src/solver_v2.cpp'
-      - 'src/main.cpp'
-      - 'include/satsolv/solver.hpp'
   workflow_dispatch:
 permissions:
   contents: read

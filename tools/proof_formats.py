@@ -1,6 +1,12 @@
 """Strict opt-in format dispatch. A solver claim never substitutes for checking."""
 import benchmark
 
+def lrat_authorized(flags,stats):
+    """Explicit parity, or the Hybrid selector's historical X lane only."""
+    if '--experimental-x-hybrid' in flags:
+        return stats.get('hybrid_route')==1 and stats.get('compact_path')==0
+    return '--experimental-parity-lrat' in flags
+
 def verify_native_unsat(drat,lrat,cnf,proof,timeout,stats,allow_lrat):
     def fail(reason):
         return False,{'exit_code':None,'stdout':'','stderr':reason,'proof_format':'invalid'}
