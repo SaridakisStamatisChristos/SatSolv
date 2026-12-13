@@ -50,6 +50,8 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+      - name: X original-model and DRAT certification
+        run: python3 tools/x_certify.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-certification.json
       - name: Core v3 ablations, model reconstruction and proof after compaction
         run: python3 tools/core_v3_check.py build/satsolv --cases 200 --drat-trim /tmp/drat-trim-bin
       - name: Structural congruence independent truth/model/RUP and external DRAT
@@ -97,6 +99,7 @@ jobs:
           path: |
             *.drat
             sat.out
+            x-certification.json
             benchmarks/results/ci-smoke.json
             benchmarks/results/ci-smoke.md
             benchmarks/results/core-search-pressure/*.json
