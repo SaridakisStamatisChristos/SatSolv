@@ -64,11 +64,19 @@ class PackedSolver {
         level_[v]=depth();reason_[v]=why;trail_.push_back(l);
         stats_.max_trail=std::max(stats_.max_trail,trail_.size());return true;
     }
+    template<class T> static void reserve_more(std::vector<T>& a,std::size_t extra){
+        const auto need=a.size()+extra;
+        if(need>a.capacity()){
+            const auto slack=std::max<std::size_t>(1024,a.capacity()/4);
+            a.reserve(std::max(need,a.capacity()+slack));
+        }
+    }
     U append(const std::vector<int>& row){
         if(off_.size()-1>=static_cast<std::size_t>(std::numeric_limits<int>::max()/2)||
            row.size()>static_cast<std::size_t>(nil)-lits_.size())
             throw std::length_error("compact clause/index limit");
         const auto c=static_cast<U>(off_.size()-1);
+        reserve_more(off_,1);reserve_more(next_,2);reserve_more(lits_,row.size());
         lits_.insert(lits_.end(),row.begin(),row.end());
         off_.push_back(static_cast<U>(lits_.size()));
         next_.push_back(nil);next_.push_back(nil);
@@ -85,7 +93,9 @@ class PackedSolver {
         seen_.assign(count,0);heads_.assign(2*(count-1),nil);
         trail_.reserve(count);cuts_.reserve(count);
         const auto reserve=std::min<std::size_t>(static_cast<std::size_t>(clauses),50000000);
-        off_.reserve(reserve+1);next_.reserve(2*reserve);lits_.reserve(3*reserve);
+        const auto slack=std::min<std::size_t>(2000000,std::max<std::size_t>(1024,reserve/16));
+        off_.reserve(reserve+slack+1);next_.reserve(2*(reserve+slack));
+        lits_.reserve(3*reserve+4*slack);
         if(cfg_.seed!=1)for(int v=1;v<=n_;++v)phase_[static_cast<std::size_t>(v)]=static_cast<std::int8_t>(mix(cfg_.seed^static_cast<std::uint64_t>(v))&1U);
     }
     static int integer(std::string_view s){
