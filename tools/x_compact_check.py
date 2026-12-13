@@ -14,13 +14,14 @@ def pigeon(p):
 def main():
     p=argparse.ArgumentParser()
     for flag in ('binary','drat-trim','output'):p.add_argument('--'+flag,type=Path,required=True)
+    p.add_argument('--sanitizer',action='store_true',help='ASan shadow memory requires no RLIMIT_AS; diagnostic tests only')
     a=p.parse_args();rows=[];rng=random.Random(0x58434F4D);learned=0
     with tempfile.TemporaryDirectory() as td:
         root=Path(td);cnf=root/'original.cnf';proof=root/'proof';stats=root/'stats.json'
         checker=Path(__file__).resolve().parent/'check_model.py'
         def run(flags=[]):
             proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
-            return benchmark.run_cmd([str(a.binary.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--experimental-x-compact',*flags],30,4*1024**3)
+            return benchmark.run_cmd([str(a.binary.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--experimental-x-compact',*flags],30,0 if a.sanitizer else 4*1024**3)
         def execute(n,cs,sat,seed=1,label='tiny'):
             nonlocal learned
             cnf.write_text(f'p cnf {n} {len(cs)}\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))

@@ -290,6 +290,50 @@ class PackedSolver {
         for(int l:learned){auto& mark=lbd_marks_[static_cast<std::size_t>(level_[vi(l)])];if(mark!=lbd_epoch_){mark=lbd_epoch_;++distinct;}}
         return distinct;
     }
+#ifndef NDEBUG
+    // Diagnostic-only independent reconstruction of packed database identities.
+    void check_collected_database() const {
+        const auto count=off_.size()-1;
+        if(off_.front()!=0||off_.back()!=lits_.size()||
+           count<original_end_||off_[original_end_]!=original_literals_||
+           quality_.size()!=count-original_end_||next_.size()!=2*count||
+           q_>trail_.size())
+            throw std::logic_error("compact GC database shape");
+        std::vector<std::uint8_t> visited(next_.size(),0);
+        for(std::size_t c=0;c<count;++c)
+            if(off_[c]>off_[c+1])throw std::logic_error("compact GC offsets");
+        for(std::size_t h=0;h<heads_.size();++h){
+            for(U node=heads_[h];node!=nil;node=next_[node]){
+                if(node>=next_.size()||visited[node])
+                    throw std::logic_error("compact GC watch range/cycle");
+                visited[node]=1;
+                const U c=node/2,slot=node&1U;
+                if(off_[c+1]-off_[c]<2||idx(lits_[off_[c]+slot])!=h)
+                    throw std::logic_error("compact GC watch identity");
+            }
+        }
+        for(std::size_t c=0;c<count;++c){
+            const bool watched=off_[c+1]-off_[c]>=2;
+            if(static_cast<bool>(visited[2*c])!=watched||
+               static_cast<bool>(visited[2*c+1])!=watched)
+                throw std::logic_error("compact GC watch coverage");
+        }
+        for(int l:trail_){
+            const int r=reason_[vi(l)];
+            if(val(l)!=1)throw std::logic_error("compact GC trail assignment");
+            if(r<0)continue;
+            const auto c=static_cast<std::size_t>(r);
+            if(c>=count)throw std::logic_error("compact GC reason range");
+            bool contains=false;
+            for(U k=off_[c];k<off_[c+1];++k){
+                if(lits_[k]==l)contains=true;
+                else if(val(lits_[k])!=0)
+                    throw std::logic_error("compact GC reason antecedent");
+            }
+            if(!contains)throw std::logic_error("compact GC reason literal");
+        }
+    }
+#endif
     // Delete only unlocked learned clauses. Original offsets remain identical.
     // Compact the learned suffix in place, remap every live reason, rebuild
     // both watch slots from the retained clauses, and preserve the trail.
@@ -353,6 +397,9 @@ class PackedSolver {
             }
             ++stats_.compact_gc_cycles;stats_.deleted_learnt_clauses+=remove;stats_.compact_gc_literals+=saved;
         }
+#ifndef NDEBUG
+        check_collected_database();
+#endif
         const auto live=off_.size()-1-original_end_,literal_live=lits_.size()-original_literals_;
         const auto base=static_cast<std::size_t>(cfg_.compact_gc_clauses);
         next_gc_clauses_=std::min(clause_cap_,std::max(base,live+std::max(base/2,live/2)));

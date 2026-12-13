@@ -10,6 +10,7 @@ from proof_formats import verify_native_unsat
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--failure-dir',type=Path)
+    p.add_argument('--sanitizer',action='store_true',help='ASan shadow memory requires no RLIMIT_AS; diagnostic tests only')
     for flag in ('binary','drat-trim','lrat-check','output'):p.add_argument('--'+flag,type=Path,required=True)
     a=p.parse_args();rows=[];rng=random.Random(0x58485942)
     rootrepo=Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ def main():
             cnf.write_text(f'p cnf {n} {len(cs)}\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))
         def run(options,expected,label):
             proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
-            r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed','1',*options],30,4*1024**3)
+            r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed','1',*options],30,0 if a.sanitizer else 4*1024**3)
             assert not r['timed_out'] and not r['crashed'] and r['exit_code']==expected,(label,r)
             s=json.loads(stats.read_text());assert s['proof_bytes']==(proof.stat().st_size if proof.is_file() else 0),s
             if expected==10:ok,d=benchmark.verify_sat(checker,cnf,r['stdout'],root)

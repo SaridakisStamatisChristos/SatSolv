@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'r7/**']
+    branches: [main, 'r7/**', 'research/satsolv-x-qualification']
   pull_request:
   workflow_dispatch:
 
@@ -50,6 +50,11 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+      - name: Compact and Hybrid native regression certification
+        run: |
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/x_compact_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-compact-check.json
+          python3 tools/x_hybrid_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output x-hybrid-check.json --failure-dir hybrid-counterexample
       - name: X original-model and DRAT certification
         run: python3 tools/x_certify.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-certification.json
       - name: Core v3 ablations, model reconstruction and proof after compaction
@@ -100,6 +105,9 @@ jobs:
             *.drat
             sat.out
             x-certification.json
+            x-compact-check.json
+            x-hybrid-check.json
+            hybrid-counterexample/
             benchmarks/results/ci-smoke.json
             benchmarks/results/ci-smoke.md
             benchmarks/results/core-search-pressure/*.json
@@ -147,6 +155,29 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: python3 tools/vivification_check.py build-asan/satsolv --cases 30 --eliminate --combined
+      - name: Build pinned external proof checkers for sanitizer regressions
+        run: |
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+      - name: Compact and Hybrid under ASan and UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          python3 tools/x_compact_check.py --sanitizer --binary build-asan/satsolv --drat-trim /tmp/drat-trim-bin --output x-compact-asan.json
+          python3 tools/x_hybrid_check.py --sanitizer --binary build-asan/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output x-hybrid-asan.json --failure-dir hybrid-asan-counterexample
+      - name: Preserve sanitizer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compact-hybrid-sanitizer-evidence
+          path: |
+            x-compact-asan.json
+            x-hybrid-asan.json
+            hybrid-asan-counterexample/
+          if-no-files-found: warn
       - name: Randomized checks under sanitizers
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
