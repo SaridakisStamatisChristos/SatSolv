@@ -3,6 +3,7 @@
 #include "satsolv/parity.hpp"
 #include "satsolv/local_walk.hpp"
 #include "satsolv/persistent_walk.hpp"
+#include "satsolv/residual_separator.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -707,10 +708,61 @@ void Solver::cancel_until(int level) {
     qhead_ = std::min(qhead_, trail_.size());
 }
 
-int Solver::pick_branch_lit() {
+// Read-only residual incidence snapshot, including live learned clauses.
+// At a BCP fixpoint, satisfied clauses are absent and assigned-false
+// literals are absent. A cut is used ONLY to choose a legal decision.
+int Solver::pick_residual_separator() {
+    ProfileScope profile(*this, ProfilePhase::Heuristics);
+    if (nvars_ < 32 || nvars_ > 32768 || clauses_.size() > 65536 ||
+        stats_.separator_attempts >= 8) return 0;
+    ++stats_.separator_attempts;
+    std::uint64_t left=262144;
+    std::vector<std::vector<int>> graph(static_cast<std::size_t>(nvars_));
+    std::vector<int> free;
+    stats_.separator_graph_work+=graph.size();
+    const auto charge=[&]() {
+        if (!left) return false;
+        --left; ++stats_.separator_scan_work;
+        return (left & 1023U) != 0 || !timed_out();
+    };
+    for (const auto& c:clauses_) {
+        if (!charge()) return 0;
+        if (c.deleted) continue;
+        bool satisfied=false; free.clear();
+        for (std::size_t i=0;i<c.size;++i) {
+            if (!charge()) return 0;
+            const int lit=clause_lit(c,i), val=value_lit(lit);
+            if (val==1) {satisfied=true;break;}
+            if (val<0) free.push_back(var(lit)-1);
+        }
+        if (satisfied) continue;
+        // A pending unit/conflict means the snapshot is not a usable fixpoint.
+        if (free.size()<2) return 0;
+        const int node=static_cast<int>(graph.size());
+        graph.emplace_back();
+        graph.back().reserve(free.size());
+        for (const int v:free) {
+            graph[static_cast<std::size_t>(v)].push_back(node);
+            graph.back().push_back(v);
+        }
+        stats_.separator_graph_work+=1+2*free.size();
+    }
+    const int cut=residual_separator(graph,nvars_);
+    if (cut<0 || timed_out()) return 0;
+    const int v=cut+1;
+    if (assigns_[static_cast<std::size_t>(v)]!=-1 ||
+        decision_enabled_[static_cast<std::size_t>(v)]==0) return 0;
+    ++stats_.separator_choices;
+    return v;
+}
+
+int Solver::pick_branch_lit(int preferred) {
     ProfileScope profile(*this, ProfilePhase::Branch);
-    while (!order_heap_.empty()) {
-        const int v = order_heap_.pop();
+    // Preferred decisions may remain in the heap: assigned entries are
+    // already removed lazily, and backtrack uses idempotent ensure().
+    while (preferred || !order_heap_.empty()) {
+        const int v = preferred ? preferred : order_heap_.pop();
+        preferred=0;
         if (assigns_[static_cast<std::size_t>(v)] != -1 || decision_enabled_[static_cast<std::size_t>(v)] == 0) continue;
         if (config_.target_phases && search_active_ && (!config_.x_branch || x_search_.stable()) && target_phase_[static_cast<std::size_t>(v)] >= 0) {
             ++stats_.target_decisions;
@@ -1505,6 +1557,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             const double x_time_cap=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
             if(config_.x_cooperate && config_.local_walk && config_.walk_budget)x_walk.emplace(formula,config_.seed);
             std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
+            std::uint64_t next_separator_conflict=0, next_separator_decision=0;
 
             while (true) {
                 if (timed_out()) {
@@ -1670,7 +1723,18 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 }
 
                 if (config_.target_phases && search_active_) capture_target();
-                const int decision = pick_branch_lit();
+                int preferred=0;
+                if (config_.residual_separator_branch && nvars_>=32 && nvars_<=32768 &&
+                    clauses_.size()<=65536 && stats_.separator_attempts<8 && decision_level()<=16 &&
+                    (stats_.conflicts>=next_separator_conflict || stats_.decisions>=next_separator_decision)) {
+                    preferred=pick_residual_separator();
+                    const auto shift=std::min<std::uint64_t>(stats_.separator_attempts,5);
+                    const auto max=std::numeric_limits<std::uint64_t>::max();
+                    const auto advance=[&](std::uint64_t x,std::uint64_t d){return d>max-x?max:x+d;};
+                    next_separator_conflict=advance(stats_.conflicts,64ULL<<shift);
+                    next_separator_decision=advance(stats_.decisions,preferred?1ULL:4ULL<<shift);
+                }
+                const int decision = pick_branch_lit(preferred);
                 if (decision == 0) {
                     output.result = SolveResult::Sat;
                     output.model.reserve(static_cast<std::size_t>(nvars_));

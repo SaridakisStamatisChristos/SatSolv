@@ -236,6 +236,10 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"compact_parse_ns\": " << s.compact_parse_ns << ",\n"
         << "  \"compact_probe_ns\": " << s.compact_probe_ns << ",\n"
         << "  \"x_decision_triggers\": " << s.x_decision_triggers << ",\n"
+        << "  \"separator_attempts\": " << s.separator_attempts << ",\n"
+        << "  \"separator_scan_work\": " << s.separator_scan_work << ",\n"
+        << "  \"separator_graph_work\": " << s.separator_graph_work << ",\n"
+        << "  \"separator_choices\": " << s.separator_choices << ",\n"
         << "  \"x_utility_reductions\": " << s.x_utility_reductions << ",\n"
         << "  \"walk_search_ticks\": " << s.walk_search_ticks << ",\n"
         << "  \"walk_trigger_conflicts\": " << s.walk_trigger_conflicts << ",\n"
@@ -447,6 +451,7 @@ int main(int argc, char** argv) {
                 config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
                 config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
                 config.x_cooperate=true;config.x_walk_decision_gap=131072;
+                config.residual_separator_branch=true;
             }
         }
         double parse_seconds=0.0;
