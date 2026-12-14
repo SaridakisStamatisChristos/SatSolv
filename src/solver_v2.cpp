@@ -32,7 +32,7 @@ Solver::Solver(SolverConfig config) : config_(config) {
         throw std::invalid_argument("modern pressure requires growing reductions");
     if(config_.vmtf){config_.x_branch=true;config_.x_restarts=true;}
     if(config_.modern_preprocess)config_.bounded_eliminate=true;
-    if(config_.modern_inprocess){config_.watched_vivify=true;config_.root_probe=true;}
+    if(config_.modern_inprocess)config_.root_probe=true;
     if(!config_.inprocess_interval||!config_.rephase_interval||config_.chronological_gap<1)throw std::invalid_argument("invalid modern search interval");
 
     if (!std::isfinite(config_.search_warmup_seconds) || config_.search_warmup_seconds < 0.0)

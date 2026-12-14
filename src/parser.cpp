@@ -1,4 +1,5 @@
 #include "satsolv/parser.hpp"
+#include "satsolv/input.hpp"
 
 #include <charconv>
 #include <fstream>
@@ -89,7 +90,8 @@ Formula parse_stream(std::istream& in) {
 } // namespace
 
 Formula parse_dimacs(const std::filesystem::path& path) {
-    std::ifstream in(path);
+    const PreparedInput prepared(path);
+    std::ifstream in(prepared.path());
     if (!in) throw ParseError("cannot open CNF file: " + path.string());
     return parse_stream(in);
 }

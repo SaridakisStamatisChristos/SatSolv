@@ -6,6 +6,8 @@ option(SATSOLV_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
 
 add_library(satsolv_core
     src/parser.cpp
+    src/input.cpp
+    src/portfolio.cpp
     src/compact_solver.cpp
     src/solver_v2.cpp
     src/modern_search.cpp
@@ -24,6 +26,19 @@ add_library(satsolv_core
 )
 target_include_directories(satsolv_core PUBLIC include)
 target_compile_features(satsolv_core PUBLIC cxx_std_20)
+set_target_properties(satsolv_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+find_package(Threads REQUIRED)
+target_link_libraries(satsolv_core PUBLIC Threads::Threads)
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+  target_link_libraries(satsolv_core PRIVATE ZLIB::ZLIB)
+  target_compile_definitions(satsolv_core PRIVATE SATSOLV_ZLIB=1)
+endif()
+find_package(LibLZMA QUIET)
+if(LIBLZMA_FOUND)
+  target_link_libraries(satsolv_core PRIVATE LibLZMA::LibLZMA)
+  target_compile_definitions(satsolv_core PRIVATE SATSOLV_LZMA=1)
+endif()
 
 if (MSVC)
   target_compile_options(satsolv_core PRIVATE /W4)

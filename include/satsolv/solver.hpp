@@ -161,7 +161,7 @@ struct SolverStats {
     std::uint64_t chrono_backtracks=0,chrono_retained=0,trail_reused_restarts=0,trail_reused_levels=0;
     std::uint64_t vmtf_decisions=0,rephases=0,locality_repacks=0,locality_literals=0;
     std::uint64_t inprocess_rounds=0,inprocess_eliminated=0,inprocess_subsumed=0;
-    std::uint64_t preprocess_workspace=0,preprocess_ssr=0,portfolio_threads=0;
+    std::uint64_t preprocess_workspace=0,preprocess_ssr=0,portfolio_threads=0,portfolio_worker_errors=0;
     std::uint64_t x_mode_switches=0, x_stable_conflicts=0, x_feedback=0, x_feedback_variables=0, x_probe_backoffs=0, x_utility_reductions=0;
     std::uint64_t x_decision_triggers=0;
     std::uint64_t walk_search_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
@@ -392,6 +392,11 @@ private:
 };
 
 std::string result_name(SolveResult result);
+void apply_qualified_profile(SolverConfig&);
+void apply_modern_profile(SolverConfig&);
+void set_modern_feature(SolverConfig&,const std::string&,bool);
+SolveOutput solve_portfolio(const Formula&,const SolverConfig&,unsigned,
+    const std::optional<std::filesystem::path>& proof_path=std::nullopt);
 
 } // namespace satsolv
 

@@ -5,6 +5,34 @@
 #include <numeric>
 #include <stdexcept>
 namespace satsolv {
+void apply_qualified_profile(SolverConfig& c){
+    c.target_phases=true;c.search_warmup=1000000;c.fast_core=true;
+    c.fast_bcp=true;c.literal_cache=true;
+    c.parity_refutation=true;c.parity_compact=true;c.parity_locality=true;
+    c.parity_lrat_output=true;c.parity_or_collapse=true;c.parity_cardinality=true;c.parity_sparse_hall=true;
+    c.local_walk=true;c.split_probe=true;c.reach_minimize=true;c.quotient_reach=true;
+    c.specialized_hotpath=true;c.walk_tick_trigger=true;c.walk_reduced=true;
+    c.x_cooperate=true;c.x_walk_decision_gap=131072;
+}
+void set_modern_feature(SolverConfig& c,const std::string& f,bool enabled){
+    if(f=="retention"){c.modern_reduction=enabled?ReductionSchedule::Linear:ReductionSchedule::Fixed;c.modern_pressure=enabled;}
+    else if(f=="pressure")c.modern_pressure=enabled;
+    else if(f=="chrono")c.chronological=enabled;
+    else if(f=="reuse")c.trail_reuse=enabled;
+    else if(f=="vmtf")c.vmtf=enabled;
+    else if(f=="rephase")c.rephase=enabled;
+    else if(f=="locality")c.locality=enabled;
+    else if(f=="preprocess")c.modern_preprocess=enabled;
+    else if(f=="inprocess"){c.modern_inprocess=enabled;c.root_probe=enabled;}
+    else if(f=="minimize"){c.deep_minimize=enabled;c.binary_minimize=enabled;}
+    else if(f=="shrink")c.watched_vivify=enabled;
+    else throw std::invalid_argument("unknown modern feature: "+f);
+}
+void apply_modern_profile(SolverConfig& c){
+    for(const char* f:{"retention","chrono","reuse","vmtf","rephase","locality","preprocess","inprocess","minimize","shrink"})
+        set_modern_feature(c,f,true);
+    c.clause_decay=0.999;
+}
 std::uint64_t Solver::reduction_gap(ReductionSchedule mode,std::uint64_t k) noexcept {
     if(mode==ReductionSchedule::Sqrt)
         return static_cast<std::uint64_t>(1000.0L*std::sqrt(static_cast<long double>(k)+1.0L));
