@@ -12,7 +12,7 @@ from exhaustive_check import truth
 from x_compact_check import pigeon
 from proof_formats import verify_native_unsat
 
-BASE='0c5132e84f7727d60fce3035abbdc80aaf782bd0'
+BASE='56cc7d1b72db977027dcfa5416e36f52dc48720d'
 FLAGS=['--experimental-x-hybrid']
 TIME_KEYS={'parse_seconds','solve_seconds','compact_parse_ns','compact_probe_ns','profile_ns'}
 def historical():
@@ -85,16 +85,14 @@ def trace(a):
                           '--experimental-deep-minimize','--experimental-binary-minimize',
                           '--experimental-reach-minimize','--reach-minimize-start','0']
                 modes.extend([('dynamic',minimize+['--experimental-dynamic-lbd','--experimental-recent-use']),
-                              ('rank',minimize+['--experimental-rank-lbd','--experimental-reason-bump']),
-                              ('tier',['--no-congruence','--reduce-interval','8'])])
+                              ('rank',minimize+['--experimental-rank-lbd','--experimental-reason-bump'])])
             for mode,flags in modes:
               for seed in (1,2):
                 observations=[]
                 for name,binary in [('control',a.control),('candidate',a.candidate)]:
                     proof=root/(name+'.proof');stats=root/(name+'.json')
                     proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
-                    extra=['--experimental-tiered-reduction'] if mode=='tier' and name=='candidate' else []
-                    r=benchmark.run_cmd([str(binary),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed',str(seed),*flags,*extra],30,4*1024**3)
+                    r=benchmark.run_cmd([str(binary),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed',str(seed),*flags],30,4*1024**3)
                     require(not r['timed_out'] and not r['crashed'] and r['exit_code']==(10 if sat else 20),'trace truth/exit mismatch')
                     st=json.loads(stats.read_text())
                     if sat:ok,_=benchmark.verify_sat(Path(__file__).parent/'check_model.py',cnf,r['stdout'],root)
@@ -102,17 +100,12 @@ def trace(a):
                     require(ok,'independent trace certificate')
                     observations.append(dict(stdout=r['stdout'],proof_sha256=digest(proof) if proof.exists() else None,
                                             counters={k:v for k,v in st.items() if k not in TIME_KEYS}))
-                exact_required=mode not in ('hybrid','tier') or (mode=='hybrid' and not any(o['counters']['reductions'] for o in observations))
-                if exact_required:
-                    require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
+                require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
                 rows.append(dict(case=i,mode=mode,seed=seed,truth='SAT' if sat else 'UNSAT',proof_sha256=observations[0]['proof_sha256'],
-                                 counters=observations[0]['counters'],candidate_counters=observations[1]['counters'],
-                                 candidate_proof_sha256=observations[1]['proof_sha256'],exact_required=exact_required))
-    require(len(rows)==328,'trace coverage')
-    require(any(r['mode']=='tier' and r['candidate_counters']['reductions']>0 for r in rows),'tier reduction exercise')
-    require(any(r['mode']=='tier' and r['candidate_counters']['recent_use_kept']>0 for r in rows),'middle-tier retention exercise')
+                                 counters=observations[0]['counters']))
+    require(len(rows)==296,'trace coverage')
     save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'passed':True})
-    print('PASS certified policy traces',len(rows),'paired cases; unchanged modes exact',flush=True)
+    print('PASS exact model/proof/counter traces',len(rows),'paired cases',flush=True)
 
 def analyze(rows,required,kind):
     errors=[];loss=[];gain=[];rss=[];contradictions=[];metrics={n:dict(solved=0,par2=0.) for n in ('control','candidate')};solved_names=set();ratios=[]
@@ -142,8 +135,8 @@ def aggregate(a):
     require(benchmark.git_commit(Path.cwd())==a.commit,'harness pin')
     items,required,_=historical();pitems,_=pinned_rows();suites={'retention':[],'pilot':[]};all_docs=[]
     trace=json.loads((a.directory/'exact-trace'/'trace.json').read_text())
-    require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==328,'trace evidence')
-    expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache','dynamic','rank','tier') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
+    require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==296,'trace evidence')
+    expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache','dynamic','rank') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
     require({(x['case'],x['mode'],x['seed']) for x in trace['rows']}==expected_trace and len(trace['rows'])==len(expected_trace),'trace matrix')
     for kind,keys in [('retention',[str(i) for i in range(6)]),('pilot',[x['gbd_hash'] for x in pitems])]:
         for key in keys:
@@ -160,13 +153,8 @@ def aggregate(a):
                     require(all(p['resolved'][k]==v for k,v in pinrow.items()),'pilot pin')
             suites[kind]+=d['rows']
     require(len(suites['retention'])==30 and len(suites['pilot'])==8,'full coverage')
-    result={'exact_required_pairs':sum(r['exact_required'] for r in trace['rows']),'baseline_commit':BASE,'candidate_commit':a.commit,'trace_pairs':trace['trace_pairs'],'retention':analyze(suites['retention'],required,'retention'),'pilot':analyze(suites['pilot'],set(),'pilot'),'observations':76,'promotion_authorized':False,'final_data_accessed':False,'general_sota_established':False}
-    b,c=result['retention']['metrics']['control'],result['retention']['metrics']['candidate']
-    p,q=result['pilot']['metrics']['control'],result['pilot']['metrics']['candidate']
-    old=30*b['par2']+8*p['par2'];new=30*c['par2']+8*q['par2']
-    result['combined_par2_improvement']=1-new/old
-    result['meaningful_gain']=c['solved']>b['solved'] or q['solved']>p['solved'] or new<=0.95*old
-    result['passed']=result['retention']['passed'] and result['pilot']['passed'] and result['meaningful_gain']
+    result={'baseline_commit':BASE,'candidate_commit':a.commit,'trace_pairs':trace['trace_pairs'],'retention':analyze(suites['retention'],required,'retention'),'pilot':analyze(suites['pilot'],set(),'pilot'),'observations':76,'promotion_authorized':False,'final_data_accessed':False,'general_sota_established':False}
+    result['passed']=result['retention']['passed'] and result['pilot']['passed']
     save(a.output,{**result,'raw':all_docs,'trace':trace});print(json.dumps(result,indent=2),flush=True)
     require(result['passed'],'native no-regression gate failed; do not promote')
 

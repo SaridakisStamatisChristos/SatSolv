@@ -1,11 +1,9 @@
-name: SatSolv-X tiered CDCL retention and growing reduction gate
+name: SatSolv-X exact conflict analysis gate
 on:
   push:
     branches: ['research/satsolv-x-qualification']
     paths:
       - 'include/satsolv/indexed_heap.hpp'
-      - 'src/main.cpp'
-      - 'tests/test_search.cpp'
       - 'include/satsolv/solver.hpp'
       - 'src/solver_v2.cpp'
       - 'tools/x_native_exact_gate.py'
@@ -14,16 +12,8 @@ on:
 permissions:
   contents: read
 env:
-  BASE: 0c5132e84f7727d60fce3035abbdc80aaf782bd0
+  BASE: 56cc7d1b72db977027dcfa5416e36f52dc48720d
 jobs:
-  windows-native:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S . -B build -A x64
-      - run: cmake --build build --config Release --target satsolv satsolv_search_tests -j2
-      - run: ctest --test-dir build -C Release -R "^search$" --output-on-failure
   trace:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -41,7 +31,6 @@ jobs:
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
-      - run: python3 tools/x2026_hybrid_m4_test.py
       - run: python3 tools/x_native_exact_gate.py trace --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output trace.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -49,7 +38,7 @@ jobs:
           name: exact-trace
           path: trace.json
   retention:
-    needs: [trace,windows-native]
+    needs: trace
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -81,7 +70,7 @@ jobs:
           name: retention-${{ matrix.shard }}
           path: result/
   pilot:
-    needs: [trace,windows-native]
+    needs: trace
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -112,7 +101,7 @@ jobs:
           path: result/
   aggregate:
     if: always() && !cancelled()
-    needs: [retention,pilot,trace,windows-native]
+    needs: [retention,pilot,trace]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

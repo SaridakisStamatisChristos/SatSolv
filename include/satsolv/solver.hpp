@@ -53,7 +53,6 @@ struct SolverConfig {
     bool target_phases = false;
     bool reason_bump = false;
     bool recent_use = false;
-    bool tiered_reduction = false; // isolated experimental CDCL policy
     bool short_ssr = false;
     bool implication_strengthen = false;
     bool strengthen_keep_activity = false;
@@ -304,7 +303,6 @@ private:
     std::uint64_t restart_index_ = 1;
     std::uint64_t conflicts_since_restart_ = 0;
     std::uint64_t next_restart_ = 100;
-    std::uint64_t next_reduce_ = 2000, reduction_gap_ = 2000;
     int vivify_ignored_ = -1;
     std::uint64_t vivify_left_ = 0;
     std::uint64_t next_vivify_ = 2000;
@@ -349,7 +347,6 @@ private:
     void maybe_activate_search();
     void minimize_clause(std::vector<int>& clause);
     void reduce_database();
-    void maybe_reduce_database();
     bool clause_locked(int cid) const noexcept;
     void compact_clause_arena();
     void log_clause(const std::vector<int>& clause);
