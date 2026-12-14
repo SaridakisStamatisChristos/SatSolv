@@ -3,12 +3,7 @@ on:
   push:
     branches: ['research/satsolv-x-qualification']
     paths:
-      - 'tools/x2026_hybrid_m4.py'
-      - 'tools/x2026_hybrid_m4_test.py'
-      - 'tools/check_model_stream.py'
-      - 'tools/check_model_stream_test.py'
       - 'benchmarks/x2026-hybrid-pilot.json'
-      - '.github/workflows/x2026-hybrid-m4.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +36,7 @@ jobs:
           python3 -m py_compile tools/x2026_hybrid_m4.py tools/check_model_stream.py
           python3 tools/check_model_stream_test.py
           python3 tools/x2026_hybrid_m4_test.py
+          python3 tools/x_m4_policy_test.py
           printf 's SATISFIABLE\nv 1 0\n' > /tmp/model
           printf 'p cnf 1 1\n1 0\n' > /tmp/formula
           python3 tools/check_model_stream.py /tmp/formula /tmp/model

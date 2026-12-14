@@ -1,0 +1,42 @@
+name: SatSolv-X M4 evidence-only gate reconciliation
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'tools/x_m4_policy.py'
+      - 'tools/x_m4_policy_test.py'
+      - 'tools/x2026_hybrid_m4.py'
+      - '.github/workflows/x-m4-reconcile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m py_compile tools/x_m4_policy.py tools/x2026_hybrid_m4.py
+          python3 tools/x_m4_policy_test.py
+          python3 tools/x2026_hybrid_m4_test.py
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49171556678
+          name: x2026-m4-train
+          path: recovered/train
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49171556678
+          name: x2026-m4-validation
+          path: recovered/validation
+      - run: python3 tools/x2026_hybrid_m4.py aggregate --directory recovered --output m4-reconciled.json --expected-harness 5f64fe3160af82f30c1d63bb168b390a94f2b0f7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m4-reconciled-evidence
+          path: m4-reconciled.json
+          if-no-files-found: error

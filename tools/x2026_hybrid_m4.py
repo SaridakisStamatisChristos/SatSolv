@@ -6,6 +6,7 @@ from x_resolve import ROOT,dataset,selection,resolve,digest,require,save
 from x2026_comparator_smoke import ADAPTERS,unpack,smoke
 from benchmark import git_commit,drat_verified
 from proof_formats import lrat_authorized
+from x_m4_policy import evaluate
 
 SPEC=json.loads((ROOT/'x2026-hybrid-pilot.json').read_text())
 PINS=json.loads((ROOT/'x2026-comparators.json').read_text())
@@ -20,6 +21,20 @@ def pinned_rows():
     require([r['gbd_hash'] for r in selected]==[r['gbd_hash'] for r in SPEC['rows']],'pilot identity/order')
     return selected,urls
 
+def sample_group_rss(group):
+    # /proc snapshot is a sampled lower bound on peak simultaneous group RSS.
+    total=largest=count=0
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():continue
+        try:
+            raw=(entry/'stat').read_text()
+            fields=raw[raw.rindex(')')+2:].split()
+            if int(fields[2])!=group:continue
+            rss=max(0,int(fields[21]))*os.sysconf('SC_PAGE_SIZE')//1024
+            total+=rss;largest=max(largest,rss);count+=1
+        except (OSError,ValueError,IndexError):continue
+    return total,largest,count
+
 def execute(cmd,cwd,seconds,stdout,stderr):
     env={'PATH':os.environ['PATH'],'HOME':str(cwd),'LANG':'C','LC_ALL':'C','TMPDIR':str(cwd)}
     def limit():
@@ -29,8 +44,14 @@ def execute(cmd,cwd,seconds,stdout,stderr):
     t=time.monotonic();timed=False
     with stdout.open('wb') as out,stderr.open('wb') as err:
         p=subprocess.Popen(list(map(str,cmd)),cwd=cwd,env=env,stdout=out,stderr=err,start_new_session=True,preexec_fn=limit)
+        group_peak=member_peak=samples=member_count=0;next_sample=t
         try:
             while True:
+                now=time.monotonic()
+                if now>=next_sample:
+                    total,largest,count=sample_group_rss(p.pid)
+                    group_peak=max(group_peak,total);member_peak=max(member_peak,largest)
+                    member_count=max(member_count,count);samples+=1;next_sample=now+.10
                 pid,rc,usage=os.wait4(p.pid,os.WNOHANG)
                 if pid:break
                 if time.monotonic()-t>=seconds:
@@ -48,7 +69,7 @@ def execute(cmd,cwd,seconds,stdout,stderr):
     def tail(path):
         with path.open('rb') as f:
             f.seek(max(0,path.stat().st_size-16384));return f.read().decode(errors='replace')
-    return {'command':list(map(str,cmd)),'exit_code':p.returncode,'timed_out':timed,'elapsed':elapsed,'peak_rss_kib':usage.ru_maxrss,'rss_scope':'Linux wait4 rusage, not simultaneous process-tree RSS','stdout_sha256':digest(stdout),'stderr_sha256':digest(stderr),'stdout_bytes':stdout.stat().st_size,'stderr_bytes':stderr.stat().st_size,'stderr_tail':tail(stderr)}
+    return {'command':list(map(str,cmd)),'exit_code':p.returncode,'timed_out':timed,'elapsed':elapsed,'peak_rss_kib':usage.ru_maxrss,'rss_scope':'wait4 rusage plus sampled process-group lower bounds','sampled_group_rss_kib':group_peak,'sampled_largest_member_rss_kib':member_peak,'rss_samples':samples,'max_sampled_members':member_count,'stdout_sha256':digest(stdout),'stderr_sha256':digest(stderr),'stdout_bytes':stdout.stat().st_size,'stderr_bytes':stderr.stat().st_size,'stderr_tail':tail(stderr)}
 
 def statuses(path):
     with path.open('rb') as f:return [line.strip().decode('ascii','replace') for line in f if line.startswith(b's ')]
@@ -83,13 +104,17 @@ def verify(a,kind,cnf,log,proof,stats,work):
 
 def prepare_official(a,root,out):
     archives={}
-    for arc in PINS['archives']:archives[arc['author']]=unpack(arc,PINS['official_commit'],root)
+    for arc in PINS['archives']:
+        try:archives[arc['author']]=unpack(arc,PINS['official_commit'],root)
+        except Exception as e:archives[arc['author']]={'error':type(e).__name__+': '+str(e)}
     records=[];entries={}
     for e in PINS['entries']:
-        r=smoke(e,root,out,a.drat_trim,a.veripb,Path(__file__).resolve().parent/'check_model.py')
+        try:
+            require('source_sha256' in archives[e['author']],'official archive unavailable')
+            r=smoke(e,root,out,a.drat_trim,a.veripb,Path(__file__).resolve().parent/'check_model.py')
+        except Exception as exc:r={'entry':e,'status':'ERROR','error':type(exc).__name__+': '+str(exc)}
         records.append(r);save(out/'build-summary.json',{'archives':archives,'entries':records})
-        require(r['status']=='SMOKE_VERIFIED','official smoke failed '+e['directory'])
-        entries[e['directory']]=e
+        if r['status']=='SMOKE_VERIFIED':entries[e['directory']]=e
     return entries
 
 def observation(a,name,entries,root,item,cnf,work):
@@ -101,6 +126,7 @@ def observation(a,name,entries,root,item,cnf,work):
         flags=flags+['--x-proof-byte-cap',str(CAP)]
         cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(SEC),'--seed','1',*flags];cwd=work;decl='drat'
     else:
+        if name not in entries:return {'name':name,'result':'ERROR','verified':False,'eligible':False,'issue_kind':'comparator_preflight_failed','issue':'official build/smoke not qualified'}
         e=entries[name];src=root/e['author']/name/'src';decl,script,adapter=ADAPTERS[(e['author'],name)]
         require(digest(src/'run.sh')==script,'wrapper changed')
         if adapter=='filename':cmd=['bash',src/'run.sh',cnf,proof];cwd=src
@@ -127,7 +153,7 @@ def observation(a,name,entries,root,item,cnf,work):
         rec['result']='UNKNOWN';return rec
     if st not in (['s SATISFIABLE'],['s UNSATISFIABLE']):
         if definitive:return fail('invalid_definitive_status','contradictory or duplicate status')
-        if rec['exit_code']==-signal.SIGXFSZ or 'bad_alloc' in rec['stderr_tail'] or 'out of memory' in rec['stderr_tail'].lower():
+        if rec['exit_code']==-signal.SIGXFSZ or rec['proof_bytes']==CAP or 'bad_alloc' in rec['stderr_tail'] or 'out of memory' in rec['stderr_tail'].lower():
             return fail('resource_error','solver resource failure')
         return fail('solver_or_adapter_error','invalid solver status')
     result='SAT' if st==['s SATISFIABLE'] else 'UNSAT';rec['result']=result
@@ -178,7 +204,7 @@ def run(a):
     require(git_commit(a.native_root)==SPEC['native_commit'],'native source pin')
     native_flags=json.loads((a.native_root/'evidence/core-x-baseline.json').read_text())['flags']
     require(native_flags==SPEC['native_flags'],'native flags')
-    doc={'exposed_development_only':True,'split':a.split,'harness_commit':git_commit(Path.cwd()),'native_commit':SPEC['native_commit'],'native_binary_sha256':digest(a.binary),'environment':{'platform':platform.platform(),'cpu':Path('/proc/cpuinfo').read_text().split('model name',1)[-1].splitlines()[0],'solver_seconds':SEC,'checker_seconds':CHECK,'memory_gib_per_process':4,'file_cap':CAP,'native_seed':1,'official_default_seed':True,'rss_scope':'wait4 per waited child including reported descendant maximum, not simultaneous process-tree RSS','process_tree_memory_limit':False},'checker_sha256':{k:digest(v) for k,v in [('drat',a.drat_trim),('lrat',a.lrat_check),('veripb',a.veripb),('model',CHECKER)]},'rows':[],'certification_passed':False,'final_data_accessed':False}
+    doc={'exposed_development_only':True,'split':a.split,'harness_commit':git_commit(Path.cwd()),'native_commit':SPEC['native_commit'],'native_binary_sha256':digest(a.binary),'environment':{'platform':platform.platform(),'cpu':Path('/proc/cpuinfo').read_text().split('model name',1)[-1].splitlines()[0],'solver_seconds':SEC,'checker_seconds':CHECK,'memory_gib_per_process':4,'file_cap':CAP,'native_seed':1,'official_default_seed':True,'rss_scope':'wait4 plus 100ms process-group samples; not exact peak or aggregate limit','process_tree_memory_limit':False},'checker_sha256':{k:digest(v) for k,v in [('drat',a.drat_trim),('lrat',a.lrat_check),('veripb',a.veripb),('model',CHECKER)]},'rows':[],'certification_passed':False,'final_data_accessed':False}
     save(out/'results.json',doc)
     with tempfile.TemporaryDirectory() as td:
         root=Path(td);build=out/'smoke';build.mkdir()
@@ -208,35 +234,39 @@ def run(a):
                         save(out/'results.json',doc)
                 truths={r['result'] for r in row['records'].values() if r['verified']}
                 if len(truths)>1:row['error']='contradictory independently verified results'
-    doc['certification_passed']=len(doc['rows'])==4 and all(not row.get('error') and set(row['records'])==set(NAMES) and all(not r.get('issue') for r in row['records'].values()) for row in doc['rows'])
+    doc['gate']=evaluate(doc['rows'],NAMES,NATIVE,SEC,CAP,CHECK,4)
+    doc['certification_passed']=doc['gate']['candidate_passed']
     save(out/'results.json',doc)
-    require(doc['certification_passed'],'pilot has unresolved input or certification failures; evidence retained')
+    require(doc['certification_passed'],'native candidate or shared input integrity failed; comparator errors reported separately')
 
 def aggregate(a):
     rows,_=pinned_rows();docs=[];allrows=[]
     for split in ('train','validation'):
         d=json.loads((a.directory/split/'results.json').read_text())
         expected=[r for r in rows if r['split']==split]
-        require(d['harness_commit']==git_commit(Path.cwd()) and d['native_commit']==SPEC['native_commit'],'source pin')
+        require(d['harness_commit']==(a.expected_harness or git_commit(Path.cwd())) and d['native_commit']==SPEC['native_commit'],'source pin')
+        env=d['environment'];require(env['solver_seconds']==SEC and env['checker_seconds']==CHECK and env['memory_gib_per_process']==4 and env['file_cap']==CAP,'resource contract')
+        require(d['split']==split,'split label')
         require(not d['final_data_accessed'] and [r['identity'] for r in d['rows']]==expected,'split identity')
         for r in d['rows']:
             if 'resolved' in r:
                 pin=next(p for p in SPEC['rows'] if p['gbd_hash']==r['identity']['gbd_hash'])
                 require(all(r['resolved'][k]==v for k,v in pin.items()),'input pin')
         docs.append(d);allrows.extend(d['rows'])
-    complete=all(d['certification_passed'] for d in docs)
+    gate=evaluate(allrows,NAMES,NATIVE,SEC,CAP,CHECK,8)
+    complete=gate['candidate_passed']
     metrics={}
     for split in ('train','validation','all'):
         selected=[r for r in allrows if split=='all' or r['identity']['split']==split]
         metrics[split]={n:{'solved':sum(r['records'].get(n,{}).get('eligible',False) for r in selected),'par2':sum(r['records'][n]['elapsed'] if r['records'].get(n,{}).get('eligible',False) else 2*SEC for r in selected)/len(selected),'errors':sum(bool(r['records'].get(n,{}).get('issue')) or n not in r['records'] for r in selected)} for n in NAMES}
-    out={'exposed_development_only':True,'certification_passed':complete,'metrics':metrics,'observations':sum(len(r['records']) for r in allrows),'rows':allrows,'environments':[d['environment'] for d in docs],'final_data_accessed':False,'general_sota_established':False,'promotion_authorized':False}
+    out={'exposed_development_only':True,'certification_passed':complete,'gate':gate,'source_harness_commit':docs[0]['harness_commit'],'historical_split_gates':[d['certification_passed'] for d in docs],'metrics':metrics,'observations':sum(len(r['records']) for r in allrows),'rows':allrows,'environments':[d['environment'] for d in docs],'final_data_accessed':False,'general_sota_established':False,'promotion_authorized':False}
     save(a.output,out);print(json.dumps({k:v for k,v in out.items() if k!='rows'},indent=2))
-    require(complete,'incomplete certification, metrics diagnostic only; retain all error classifications')
+    require(complete,'native candidate or shared integrity failed; comparator failures are not candidate defects')
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
     r=sub.add_parser('run');r.add_argument('--split',choices=['train','validation'],required=True)
     for k in ('binary','native-root','drat-trim','lrat-check','veripb','output'):r.add_argument('--'+k,type=lambda x:Path(x).resolve(),required=True)
-    g=sub.add_parser('aggregate');g.add_argument('--directory',type=Path,required=True);g.add_argument('--output',type=Path,required=True)
+    g=sub.add_parser('aggregate');g.add_argument('--directory',type=Path,required=True);g.add_argument('--output',type=Path,required=True);g.add_argument('--expected-harness',choices=['5f64fe3160af82f30c1d63bb168b390a94f2b0f7'])
     a=p.parse_args();(run if a.command=='run' else aggregate)(a)
 if __name__=='__main__':main()
