@@ -234,8 +234,10 @@ bool Solver::enqueue(int lit, int reason) {
     return true;
 }
 
-void Solver::enqueue_unassigned(int lit, int reason) {
+// BCP dispatch already knows whether dual-polarity values are enabled.
+template<bool Cached> void Solver::enqueue_unassigned_impl(int lit, int reason) {
     const int v = var(lit);
+    assert(config_.literal_cache == Cached);
     assert(assigns_[static_cast<std::size_t>(v)] < 0);
     if (reason >= 0) {
         Clause& c = clauses_[static_cast<std::size_t>(reason)];
@@ -243,16 +245,25 @@ void Solver::enqueue_unassigned(int lit, int reason) {
         ++c.reason_refs;
     }
 
-    assigns_[static_cast<std::size_t>(v)] = static_cast<std::int8_t>(lit > 0 ? 1 : 0);
-    if (config_.literal_cache) {
-        literal_values_[static_cast<std::size_t>(lit_index(lit))] = 1;
-        literal_values_[static_cast<std::size_t>(lit_index(-lit))] = 0;
+    const auto phase = static_cast<std::int8_t>(lit > 0 ? 1 : 0);
+    assigns_[static_cast<std::size_t>(v)] = phase;
+    if constexpr (Cached) {
+        // lit_index(+v) is 2*(v-1); lit_index(-v) is the next byte.
+        // Store the pair directly instead of encoding both signed literals.
+        const auto base = static_cast<std::size_t>(2 * (v - 1));
+        literal_values_[base] = phase;
+        literal_values_[base + 1] = static_cast<std::int8_t>(1 - phase);
     }
     levels_[static_cast<std::size_t>(v)] = decision_level();
     reasons_[static_cast<std::size_t>(v)] = reason;
-    saved_phase_[static_cast<std::size_t>(v)] = assigns_[static_cast<std::size_t>(v)];
+    saved_phase_[static_cast<std::size_t>(v)] = phase;
     trail_.push_back(lit);
     stats_.max_trail = std::max(stats_.max_trail, trail_.size());
+}
+
+void Solver::enqueue_unassigned(int lit, int reason) {
+    if (config_.literal_cache) enqueue_unassigned_impl<true>(lit, reason);
+    else enqueue_unassigned_impl<false>(lit, reason);
 }
 
 int Solver::propagate() {
@@ -316,7 +327,7 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
             const int value = read_value(watcher.implied);
             if (value == 0) return watcher.clause;
             if (value < 0) {
-                if constexpr (Fast) enqueue_unassigned(watcher.implied, watcher.clause);
+                if constexpr (Fast) enqueue_unassigned_impl<Cached>(watcher.implied, watcher.clause);
                 else if (!enqueue(watcher.implied, watcher.clause)) return watcher.clause;
             }
         }
@@ -393,7 +404,7 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
             if constexpr (Fast) {
                 // No assignments change during the replacement scan.
                 if (watched_value == 0) return cid;
-                enqueue_unassigned(other_lit, cid);
+                enqueue_unassigned_impl<Cached>(other_lit, cid);
             } else {
                 const int other_value = value_lit(other_lit);
                 if (other_value == 0) return cid;
@@ -686,8 +697,9 @@ void Solver::cancel_until(int level) {
         }
         assigns_[static_cast<std::size_t>(v)] = -1;
         if (config_.literal_cache) {
-            literal_values_[static_cast<std::size_t>(lit_index(lit))] = -1;
-            literal_values_[static_cast<std::size_t>(lit_index(-lit))] = -1;
+            const auto base = static_cast<std::size_t>(2 * (v - 1));
+            literal_values_[base] = -1;
+            literal_values_[base + 1] = -1;
         }
         levels_[static_cast<std::size_t>(v)] = 0;
         reasons_[static_cast<std::size_t>(v)] = -1;

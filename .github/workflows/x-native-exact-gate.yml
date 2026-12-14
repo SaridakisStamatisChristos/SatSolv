@@ -1,9 +1,10 @@
-name: SatSolv-X exact core optimization gate
+name: SatSolv-X exact BCP assignment gate
 on:
   push:
     branches: ['research/satsolv-x-qualification']
     paths:
       - 'include/satsolv/indexed_heap.hpp'
+      - 'include/satsolv/solver.hpp'
       - 'src/solver_v2.cpp'
       - 'tools/x_native_exact_gate.py'
       - '.github/workflows/x-native-exact-gate.yml'
@@ -11,7 +12,7 @@ on:
 permissions:
   contents: read
 env:
-  BASE: e492ca1cdcd922899a78bb86ccbf9d2cf7447036
+  BASE: 9f649db336c0ad6ebc8575e0b4a62635702b77b9
 jobs:
   trace:
     runs-on: ubuntu-24.04

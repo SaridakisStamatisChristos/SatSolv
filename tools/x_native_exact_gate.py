@@ -12,7 +12,7 @@ from exhaustive_check import truth
 from x_compact_check import pigeon
 from proof_formats import verify_native_unsat
 
-BASE='e492ca1cdcd922899a78bb86ccbf9d2cf7447036'
+BASE='9f649db336c0ad6ebc8575e0b4a62635702b77b9'
 FLAGS=['--experimental-x-hybrid']
 TIME_KEYS={'parse_seconds','solve_seconds','compact_parse_ns','compact_probe_ns','profile_ns'}
 def historical():
@@ -77,12 +77,17 @@ def trace(a):
         root=Path(td);cnf=root/'input.cnf'
         for i,(n,cs,sat) in enumerate(inputs):
             cnf.write_text(f'p cnf {n} {len(cs)}\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))
-            for seed in (1,2):
+            modes=[('hybrid',FLAGS)]
+            if i<12 or i>=80:
+                probe=['--no-congruence','--experimental-split-probe','--split-probe-start','1','--split-probe-budget','10000']
+                modes.extend([('fast',probe+['--experimental-fast-bcp']),('cache',probe+['--experimental-literal-cache'])])
+            for mode,flags in modes:
+              for seed in (1,2):
                 observations=[]
                 for name,binary in [('control',a.control),('candidate',a.candidate)]:
                     proof=root/(name+'.proof');stats=root/(name+'.json')
                     proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
-                    r=benchmark.run_cmd([str(binary),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed',str(seed),*FLAGS],30,4*1024**3)
+                    r=benchmark.run_cmd([str(binary),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed',str(seed),*flags],30,4*1024**3)
                     require(not r['timed_out'] and not r['crashed'] and r['exit_code']==(10 if sat else 20),'trace truth/exit mismatch')
                     st=json.loads(stats.read_text())
                     if sat:ok,_=benchmark.verify_sat(Path(__file__).parent/'check_model.py',cnf,r['stdout'],root)
@@ -90,9 +95,10 @@ def trace(a):
                     require(ok,'independent trace certificate')
                     observations.append(dict(stdout=r['stdout'],proof_sha256=digest(proof) if proof.exists() else None,
                                             counters={k:v for k,v in st.items() if k not in TIME_KEYS}))
-                require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, seed {seed}')
-                rows.append(dict(case=i,seed=seed,truth='SAT' if sat else 'UNSAT',proof_sha256=observations[0]['proof_sha256'],
+                require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
+                rows.append(dict(case=i,mode=mode,seed=seed,truth='SAT' if sat else 'UNSAT',proof_sha256=observations[0]['proof_sha256'],
                                  counters=observations[0]['counters']))
+    require(len(rows)==232,'trace coverage')
     save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'passed':True})
     print('PASS exact model/proof/counter traces',len(rows),'paired cases',flush=True)
 
@@ -124,7 +130,9 @@ def aggregate(a):
     require(benchmark.git_commit(Path.cwd())==a.commit,'harness pin')
     items,required,_=historical();pitems,_=pinned_rows();suites={'retention':[],'pilot':[]};all_docs=[]
     trace=json.loads((a.directory/'exact-trace'/'trace.json').read_text())
-    require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==168,'trace evidence')
+    require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==232,'trace evidence')
+    expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
+    require({(x['case'],x['mode'],x['seed']) for x in trace['rows']}==expected_trace and len(trace['rows'])==len(expected_trace),'trace matrix')
     for kind,keys in [('retention',[str(i) for i in range(6)]),('pilot',[x['gbd_hash'] for x in pitems])]:
         for key in keys:
             d=json.loads((a.directory/(kind+'-'+key)/'results.json').read_text());all_docs.append(d)

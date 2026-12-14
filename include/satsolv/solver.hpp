@@ -324,6 +324,7 @@ private:
     int add_clause(const std::vector<int>& lits, bool learnt, int lbd = 0);
     bool enqueue(int lit, int reason);
     void enqueue_unassigned(int lit, int reason);
+    template<bool Cached> void enqueue_unassigned_impl(int lit, int reason);
     LocalWalkResult reduced_walk(const Formula&,const SimplifyResult&,const SimplifyResult&,const CongruenceResult&,
                                  const std::function<bool()>&,const std::function<bool()>&);
     int propagate();

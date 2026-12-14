@@ -182,6 +182,87 @@ struct SolverSearchTestAccess {
         solver.maybe_activate_search(); assert(solver.search_active_ && solver.stats_.search_activations == 1);
     }
 
+    // Independent scalar-value BCP versus specialized cached and uncached
+    // assignment paths: compare the full observable search state, including
+    // conflict selection, reason references, watcher movement and budget stop.
+    static void propagation_assignment_equivalence() {
+        std::mt19937 rng(0x424350);
+        for (bool cached : {false,true}) {
+            for (int trial=0; trial<100; ++trial) {
+                SolverConfig reference_config;
+                SolverConfig fast_config;
+                fast_config.fast_bcp=true;
+                fast_config.literal_cache=cached;
+                Solver reference(reference_config), fast(fast_config);
+                constexpr int n=16;
+                reference.reset(n);fast.reset(n);
+                for (int ci=0;ci<40;++ci) {
+                    const auto width=static_cast<std::size_t>(2+rng()%4);
+                    std::vector<int> clause;
+                    std::set<int> used;
+                    while (clause.size()<width) {
+                        const int v=1+static_cast<int>(rng()%n);
+                        if(used.insert(v).second) clause.push_back(rng()&1U?v:-v);
+                    }
+                    assert(reference.add_clause(clause,false)==fast.add_clause(clause,false));
+                }
+                auto equal=[&](){
+                    assert(reference.assigns_==fast.assigns_&&reference.levels_==fast.levels_);
+                    assert(reference.reasons_==fast.reasons_&&reference.trail_==fast.trail_);
+                    assert(reference.saved_phase_==fast.saved_phase_&&reference.trail_lim_==fast.trail_lim_);
+                    assert(reference.qhead_==fast.qhead_&&reference.literal_arena_==fast.literal_arena_);
+                    assert(reference.stats_.propagations==fast.stats_.propagations);
+                    assert(reference.stats_.max_trail==fast.stats_.max_trail);
+                    assert(reference.clauses_.size()==fast.clauses_.size());
+                    for(std::size_t i=0;i<reference.clauses_.size();++i){
+                        assert(reference.clauses_[i].reason_refs==fast.clauses_[i].reason_refs);
+                        assert(reference.clauses_[i].scan_cursor==fast.clauses_[i].scan_cursor);
+                    }
+                    assert(reference.watches_.size()==fast.watches_.size());
+                    for(std::size_t i=0;i<reference.watches_.size();++i){
+                        const auto& a=reference.watches_[i];const auto& b=fast.watches_[i];
+                        assert(a.size()==b.size());
+                        for(std::size_t j=0;j<a.size();++j)
+                            assert(a[j].clause==b[j].clause&&a[j].blocker==b[j].blocker);
+                    }
+                    if(cached){
+                        for(int v=1;v<=n;++v) for(int lit:{v,-v})
+                            assert(reference.value_lit(lit)==fast.literal_values_[static_cast<std::size_t>(fast.lit_index(lit))]);
+                    }else assert(fast.literal_values_.empty());
+                };
+                equal();
+                for(int step=0;step<40;++step){
+                    std::vector<int> free;
+                    for(int v=1;v<=n;++v)if(reference.assigns_[static_cast<std::size_t>(v)]<0)free.push_back(v);
+                    if(free.empty()){reference.cancel_until(0);fast.cancel_until(0);equal();continue;}
+                    int lit=free[rng()%free.size()];if(rng()&1U)lit=-lit;
+                    reference.trail_lim_.push_back(reference.trail_.size());
+                    fast.trail_lim_.push_back(fast.trail_.size());
+                    assert(reference.enqueue(lit,-1)&&fast.enqueue(lit,-1));
+                    int a,b;
+                    if(step%3==0){
+                        const std::uint64_t budget=1+rng()%100;
+                        reference.probing_=fast.probing_=true;
+                        reference.probe_left_=fast.probe_left_=budget;
+                        a=reference.propagate_budgeted();b=fast.propagate_budgeted();
+                        reference.probing_=fast.probing_=false;
+                        assert(reference.probe_left_==fast.probe_left_);
+                        assert(reference.stats_.probe_work==fast.stats_.probe_work);
+                    }else{
+                        a=reference.propagate();b=fast.propagate();
+                    }
+                    assert(a==b);equal();
+                    if(a!=-1||step%5==4){
+                        reference.cancel_until(0);fast.cancel_until(0);equal();
+                    }
+                }
+                reference.cancel_until(0);fast.cancel_until(0);equal();
+                reference.reset(0);fast.reset(0);
+                assert(reference.literal_values_.empty()&&fast.literal_values_.empty());
+            }
+        }
+    }
+
     static void literal_cache_invariants() {
         SolverConfig config; config.literal_cache = true; config.fast_bcp = true;
         Solver solver(config); solver.reset(5);
@@ -461,6 +542,7 @@ int main() {
     satsolv::SolverSearchTestAccess::deep_minimization();
     satsolv::SolverSearchTestAccess::root_probing();
     satsolv::SolverSearchTestAccess::literal_cache_invariants();
+    satsolv::SolverSearchTestAccess::propagation_assignment_equivalence();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;
     bool rejected = false;
     try { satsolv::Solver solver(config); } catch (const std::invalid_argument&) { rejected = true; }
