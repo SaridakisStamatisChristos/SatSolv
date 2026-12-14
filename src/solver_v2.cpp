@@ -1421,22 +1421,14 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             input = &strengthened.formula;
         }
     }
-    if (config_.bounded_eliminate || config_.scaled_eliminate) {
-        const auto pre_start=std::chrono::steady_clock::now();
-        // Bounded preprocessing time: at most 5% of configured solver time,
-        // capped at two seconds. Untimed library calls use the work cap only.
-        const double pre_seconds=config_.time_limit_seconds>0?std::min(2.0,0.05*config_.time_limit_seconds):0.0;
+    if (config_.bounded_eliminate) {
         eliminated = eliminate_bounded(*input, config_.eliminate_budget,
             [this](const std::vector<int>& clause) { log_clause(clause); },
-            [this,pre_start,pre_seconds]() { return timed_out() || (config_.scaled_eliminate && pre_seconds>0 &&
-                std::chrono::duration<double>(std::chrono::steady_clock::now()-pre_start).count()>=pre_seconds); },
-            config_.scaled_eliminate,config_.scaled_eliminate_workspace);
+            [this]() { return timed_out(); });
         if (eliminated.applied) {
             input = &eliminated.formula;
             stats_.eliminated_variables = eliminated.eliminations.size();
             stats_.elimination_work = eliminated.elimination_work;
-            stats_.subsumed_clauses += eliminated.subsumed;
-            if(config_.scaled_eliminate){stats_.scaled_elimination_applied=1;stats_.scaled_elimination_workspace=eliminated.workspace_estimate;}
             stats_.elimination_attempts = eliminated.elimination_attempts;
             stats_.tautological_resolvents = eliminated.tautological_resolvents;
             for (const auto& e : eliminated.eliminations) decision_enabled_[static_cast<std::size_t>(e.variable)] = 0;
@@ -1450,7 +1442,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             input = &simplified.formula;
             stats_.simplified_literals = simplified.removed_literals;
             stats_.eliminated_variables += simplified.eliminations.size();
-            stats_.subsumed_clauses += simplified.subsumed;
+            stats_.subsumed_clauses = simplified.subsumed;
             stats_.probed_units = simplified.probed_units;
             stats_.vivified_clauses = simplified.vivified;
             for (const auto& e : simplified.eliminations) decision_enabled_[static_cast<std::size_t>(e.variable)] = 0;

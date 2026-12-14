@@ -18,7 +18,6 @@ def main():
     ap.add_argument('--cases', type=int, default=150)
     ap.add_argument('--drat-trim', type=Path)
     ap.add_argument('--eliminate', action='store_true')
-    ap.add_argument('--scaled', action='store_true')
     ap.add_argument('--combined', action='store_true')
     a = ap.parse_args()
     rng = random.Random(0x71F1F1)
@@ -46,7 +45,6 @@ def main():
             expected = exhaustive_check.truth(n, clauses)
             for seed, budget in itertools.product((1, 999), (0, 1, 64, 16000000)):
                 flags = ['--experimental-eliminate', '--eliminate-budget', str(budget)] if a.eliminate else ['--experimental-watched-vivify', '--vivify-budget', str(budget)]
-                if a.scaled: flags=['--experimental-scaled-eliminate','--eliminate-budget',str(budget)]
                 if a.combined: flags += ['--experimental-watched-vivify', '--experimental-eliminate', '--experimental-simplify', '--experimental-dynamic-lbd']
                 if seed == 1: flags.append('--no-congruence')
                 p = subprocess.run([str(a.binary.resolve()), str(cnf), '--seed', str(seed), '--proof', str(proof), '--stats-json', str(stats), *flags], capture_output=True, text=True, timeout=20)
@@ -66,11 +64,11 @@ def main():
                 s = json.loads(stats.read_text())
                 assert s['proof_bytes'] == proof.stat().st_size
                 if budget == 0 and not a.combined:
-                    assert s['elimination_work'] == 0 if (a.eliminate or a.scaled) else s['vivify_work'] == s['vivify_removed'] == 0
-                strengthened += s['eliminated_variables']+s['vivify_removed'] if a.combined else (s['eliminated_variables'] if (a.eliminate or a.scaled) else s['vivify_removed'])
+                    assert s['elimination_work'] == 0 if a.eliminate else s['vivify_work'] == s['vivify_removed'] == 0
+                strengthened += s['eliminated_variables']+s['vivify_removed'] if a.combined else (s['eliminated_variables'] if a.eliminate else s['vivify_removed'])
                 checks += 1
     assert strengthened > 0, 'no strengthening path was exercised'
-    print(f'PASS: {checks} '+('elimination' if (a.eliminate or a.scaled) else 'watched-vivification')+f' original truth/model/RUP checks; {strengthened} reductions; budgets 0/1/64/full')
+    print(f'PASS: {checks} '+('elimination' if a.eliminate else 'watched-vivification')+f' original truth/model/RUP checks; {strengthened} reductions; budgets 0/1/64/full')
 
 
 if __name__ == '__main__':

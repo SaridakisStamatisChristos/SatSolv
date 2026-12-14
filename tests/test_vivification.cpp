@@ -51,30 +51,6 @@ int main() {
     config = {}; config.bounded_eliminate = true; config.congruence = false;
     auto b = satsolv::Solver(config).solve(sat);
     assert(b.stats.eliminated_variables > 0);
-    // Test the formerly excluded variable regime, not just small CNFs.
-    const satsolv::Formula wide{200001,{{1,2},{1,2,3},{-1,4},{-4,2}}};
-    const auto noop=[](const std::vector<int>&){};
-    const auto running=[](){return false;};
-    auto reduced=satsolv::eliminate_bounded(wide,8000000,noop,running,true);
-    assert(reduced.applied&&reduced.workspace_estimate>0&&reduced.workspace_estimate<=256ULL*1024*1024);
-    assert(reduced.subsumed>0&&!reduced.eliminations.empty());
-    assert(!satsolv::eliminate_bounded(wide,8000000,noop,running,true,1024).applied);
-    assert(!satsolv::eliminate_bounded(wide,8000000,noop,[](){return true;},true).applied);
-    for(std::uint64_t budget:{0ULL,1ULL,16ULL,64ULL,8000000ULL}){
-        config={};config.congruence=false;config.scaled_eliminate=true;config.eliminate_budget=budget;
-        satsolv::Solver solver(config);
-        for(int repeat=0;repeat<3;++repeat){
-            auto v=solver.solve(sat);assert(v.result==satsolv::SolveResult::Sat&&model_ok(sat,v.model));
-            assert(solver.solve(unsat).result==satsolv::SolveResult::Unsat);
-        }
-    }
-    config={};config.congruence=false;config.scaled_eliminate=true;
-    auto w=satsolv::Solver(config).solve(wide);
-    assert(w.result==satsolv::SolveResult::Sat&&model_ok(wide,w.model));
-    assert(w.stats.scaled_elimination_applied==1&&w.stats.subsumed_clauses>0);
-    config.scaled_eliminate_workspace=1024;
-    w=satsolv::Solver(config).solve(sat);
-    assert(w.result==satsolv::SolveResult::Sat&&model_ok(sat,w.model)&&w.stats.scaled_elimination_applied==0);
     std::cout << "PASS: watched vivification budgets, root units, repeat solve and interruption\n";
     std::cout << "PASS: elimination budgets, root units and reverse reconstruction after repeated solve\n";
 }
