@@ -83,7 +83,8 @@ void Solver::apply_rephase(){
     target_depth_=target_shared_prefix_=best_phase_depth_=0;
     ++stats_.rephases;
     const auto max=std::numeric_limits<std::uint64_t>::max();
-    const auto gap=std::min<std::uint64_t>(1000000,10000+std::min<std::uint64_t>(stats_.rephases,198)*5000);
+    const auto base=std::min<std::uint64_t>(1000000,config_.rephase_interval);
+    const auto gap=std::min<std::uint64_t>(1000000,base+std::min<std::uint64_t>(stats_.rephases,198)*std::max<std::uint64_t>(1,base/2));
     next_rephase_=gap>max-stats_.conflicts?max:stats_.conflicts+gap;
 }
 void Solver::repack_literals(){

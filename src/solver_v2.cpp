@@ -31,6 +31,9 @@ Solver::Solver(SolverConfig config) : config_(config) {
     if(config_.modern_pressure&&config_.modern_reduction==ReductionSchedule::Fixed)
         throw std::invalid_argument("modern pressure requires growing reductions");
     if(config_.vmtf){config_.x_branch=true;config_.x_restarts=true;}
+    if(config_.modern_preprocess)config_.bounded_eliminate=true;
+    if(config_.modern_inprocess){config_.watched_vivify=true;config_.root_probe=true;}
+    if(!config_.inprocess_interval||!config_.rephase_interval||config_.chronological_gap<1)throw std::invalid_argument("invalid modern search interval");
 
     if (!std::isfinite(config_.search_warmup_seconds) || config_.search_warmup_seconds < 0.0)
         throw std::invalid_argument("invalid search warmup time");
@@ -102,7 +105,7 @@ void Solver::reset(int variables) {
     x_search_ = {};
     next_reduce_=config_.modern_reduction==ReductionSchedule::Fixed?static_cast<std::uint64_t>(config_.reduce_interval):reduction_gap(config_.modern_reduction,0);
     if(config_.modern_reduction!=ReductionSchedule::Fixed)stats_.next_reduction=next_reduce_;
-    next_rephase_=10000;next_inprocess_=20000;best_phase_depth_=0;
+    next_rephase_=config_.rephase_interval;next_inprocess_=config_.inprocess_interval;best_phase_depth_=0;
     original_phase_.clear();best_phase_.clear();walker_phase_.clear();
     vmtf_prev_.clear();vmtf_next_.clear();vmtf_stamp_.clear();
     vmtf_head_=vmtf_cursor_=0;vmtf_clock_=0;
@@ -1452,6 +1455,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     CongruenceResult congruent;
     SimplifyResult simplified;
     SimplifyResult eliminated;
+    std::vector<Elimination> inprocess_extension;
     StrengthenResult strengthened;
     std::vector<double> initial_activity;
     const Formula* input = &bva_input;
@@ -1495,9 +1499,16 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         }
     }
     if (config_.bounded_eliminate) {
+        const auto begin=std::chrono::steady_clock::now();
+        const double seconds=config_.time_limit_seconds>0?std::min(2.0,config_.time_limit_seconds*0.05):0.0;
         eliminated = eliminate_bounded(*input, config_.eliminate_budget,
-            [this](const std::vector<int>& clause) { log_clause(clause); },
-            [this]() { return timed_out(); });
+            [this](const std::vector<int>& c){log_clause(c);},
+            [this,begin,seconds](){return timed_out()||(config_.modern_preprocess&&seconds>0&&
+                std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count()>=seconds);},
+            config_.modern_preprocess,config_.preprocessing_workspace);
+        stats_.preprocess_workspace=eliminated.workspace_estimate;
+        stats_.preprocess_ssr=eliminated.ssr_removed;
+        stats_.subsumed_clauses+=eliminated.subsumed;
         if (eliminated.applied) {
             input = &eliminated.formula;
             stats_.eliminated_variables = eliminated.eliminations.size();
@@ -1515,7 +1526,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             input = &simplified.formula;
             stats_.simplified_literals = simplified.removed_literals;
             stats_.eliminated_variables += simplified.eliminations.size();
-            stats_.subsumed_clauses = simplified.subsumed;
+            stats_.subsumed_clauses += simplified.subsumed;
             stats_.probed_units = simplified.probed_units;
             stats_.vivified_clauses = simplified.vivified;
             for (const auto& e : simplified.eliminations) decision_enabled_[static_cast<std::size_t>(e.variable)] = 0;
@@ -1639,7 +1650,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         const auto deadline=now+std::chrono::duration<double>(slice);
                         const auto stop=[this,deadline](){return timed_out()||std::chrono::steady_clock::now()>=deadline;};
                         LocalWalkResult walk;
-                        if(!config_.walk_reduced){
+                        if(!config_.walk_reduced||!inprocess_extension.empty()){
                             // Original v22 local search unchanged.
                             walk=walk_model(formula,saved_phase_,config_.seed,config_.walk_budget,stop);
                         }else{
@@ -1686,7 +1697,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     ++stats_.birth_lbd_histogram[static_cast<std::size_t>(std::min(15, lbd))];
                     log_clause(learnt);
                     if(config_.learned_callback)config_.learned_callback(learnt);
-                    if(config_.chronological&&decision_level()-backtrack>8){
+                    if(config_.chronological&&decision_level()-backtrack>config_.chronological_gap){
                         backtrack=decision_level()-1;++stats_.chrono_backtracks;
                     }
                     cancel_until(backtrack);
@@ -1726,6 +1737,14 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         conflicts_since_restart_ = 0;
                         next_restart_ = static_cast<std::uint64_t>(config_.restart_base) * luby(restart_index_);
                         if(config_.rephase&&stats_.conflicts>=next_rephase_)apply_rephase();
+                        if(config_.modern_inprocess&&stats_.conflicts>=next_inprocess_){
+                            const auto max=std::numeric_limits<std::uint64_t>::max();
+                            const auto gap=std::min<std::uint64_t>(1000000,config_.inprocess_interval)*std::min<std::uint64_t>(8,2+stats_.inprocess_rounds);
+                            next_inprocess_=gap>max-stats_.conflicts?max:stats_.conflicts+gap;
+                            conflict=root_inprocess(inprocess_extension);
+                            if(conflict==-2){output.result=SolveResult::Unknown;break;}
+                            if(conflict>=0){log_empty();output.result=SolveResult::Unsat;break;}
+                        }
                         if(config_.split_probe&&config_.split_probe_budget&&stats_.conflicts>=next_split&&stats_.split_probe_rounds<4){
                             const auto max=std::numeric_limits<std::uint64_t>::max();
                             const auto step=std::max<std::uint64_t>(1,next_split);
@@ -1779,6 +1798,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     }
 
     profile_switch(ProfilePhase::Finalization);
+    if(output.result==SolveResult::Sat&&!original_walk_model&&!inprocess_extension.empty())extend_model(output.model,inprocess_extension);
     if (output.result == SolveResult::Sat && !original_walk_model && simplified.applied) extend_model(output.model, simplified.eliminations);
     if (output.result == SolveResult::Sat && !original_walk_model && eliminated.applied) extend_model(output.model, eliminated.eliminations);
     if (output.result == SolveResult::Sat && !original_walk_model && congruent.applied) restore_equivalent_model(output.model, congruent.representatives);

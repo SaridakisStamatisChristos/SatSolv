@@ -44,6 +44,8 @@ struct SolverConfig {
     bool modern_pressure=false, chronological=false, trail_reuse=false, vmtf=false, rephase=false, locality=false;
     bool modern_preprocess=false, modern_inprocess=false;
     std::uint64_t preprocessing_workspace=256ULL*1024*1024;
+    std::uint64_t inprocess_interval=20000,rephase_interval=10000;
+    int chronological_gap=8;
     std::uint64_t pressure_threshold=512ULL*1024*1024;
     std::function<bool()> stop_requested;
     std::function<void(const std::vector<int>&)> learned_callback;
