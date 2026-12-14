@@ -1,6 +1,5 @@
 #include "satsolv/solver.hpp"
 #include "satsolv/parity.hpp"
-#include "satsolv/residual_separator.hpp"
 #include <algorithm>
 #include <bit>
 #include <random>
@@ -12,41 +11,6 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
-    static void separator_invariants(){
-        SolverConfig config;config.congruence=false;config.residual_separator_branch=true;
-        Solver solver(config);solver.reset(80);
-        for(int v=1;v<80;++v)solver.add_clause({v,v+1},false);
-        assert(solver.propagate()==-1);
-        assert(solver.pick_residual_separator()==40);
-        solver.trail_lim_.push_back(0);assert(solver.enqueue(40,-1));
-        assert(solver.propagate()==-1);
-        const int child=solver.pick_residual_separator();
-        assert(child>0&&child!=40);
-        solver.cancel_until(0);
-        assert(solver.pick_residual_separator()==40);
-        // A live bridge must prevent a false separation. This deliberately
-        // tests the graph builder on a synthetic database, not a proof.
-        solver.add_clause({1,80},true);
-        assert(solver.pick_residual_separator()==0);
-        assert(solver.stats_.separator_choices==3);
-        for(int i=0;i<8;++i)assert(solver.pick_residual_separator()==0);
-        assert(solver.stats_.separator_attempts==8);
-        solver.reset(32768);
-        std::vector<int> wide(32768);
-        for(int i=0;i<32768;++i)wide[static_cast<std::size_t>(i)]=i+1;
-        for(int i=0;i<9;++i)solver.add_clause(wide,false);
-        assert(solver.pick_residual_separator()==0);
-        assert(solver.stats_.separator_scan_work==262144&&solver.stats_.separator_choices==0);
-        solver.reset(80);assert(solver.stats_.separator_attempts==0);
-        Formula f;f.variables=80;
-        for(int v=1;v<80;++v)f.clauses.push_back({v,v+1});
-        auto out=solver.solve(f);
-        assert(out.result==SolveResult::Sat&&out.stats.separator_choices>0);
-        for(const auto& c:f.clauses)assert(out.model[static_cast<std::size_t>(c[0]-1)]==c[0]||
-                                          out.model[static_cast<std::size_t>(c[1]-1)]==c[1]);
-        auto again=solver.solve(f);
-        assert(out.model==again.model&&out.stats.separator_choices==again.stats.separator_choices);
-    }
     static std::vector<int> quotient_reach_witness(){
         SolverConfig config;config.reach_minimize=true;config.quotient_reach=true;
         config.reach_minimize_start=0;config.reach_minimize_budget=96;
@@ -581,46 +545,7 @@ static void specialized_heap_invariants() {
         }
     }
 }
-// Independent connectivity oracle: remove each variable and count remaining
-// components by explicit graph traversals rather than DFS low-link values.
-static void separator_graph_oracle(){
-    using G=std::vector<std::vector<int>>;
-    const auto edge=[](G& g,int a,int b){g[a].push_back(b);g[b].push_back(a);};
-    const auto mass=[](const G& g,int vars,int start,int banned,std::vector<int>& seen){
-        std::vector<int> q{start};seen[start]=1;int count=0;
-        for(std::size_t i=0;i<q.size();++i){
-            const int v=q[i];count+=v<vars;
-            for(int w:g[v])if(w!=banned&&!seen[w]){seen[w]=1;q.push_back(w);}
-        }
-        return count;
-    };
-    std::mt19937 rng(91452);int active=0;
-    for(int i=0;i<5000;++i){
-        const int n=2+static_cast<int>(rng()%36),m=1+static_cast<int>(rng()%65);
-        G g(static_cast<std::size_t>(n+m));
-        for(int c=n;c<n+m;++c){
-            const int width=1+static_cast<int>(rng()%5);std::vector<int> used(static_cast<std::size_t>(n));
-            for(int k=0;k<width;++k){const int v=static_cast<int>(rng()%static_cast<unsigned>(n));
-                if(!used[v]){edge(g,v,c);used[v]=1;}}
-        }
-        int best=-1,bgain=0;
-        for(int v=0;v<n;++v){
-            if(g[v].empty())continue;
-            std::vector<int> seen(g.size());const int total=mass(g,n,v,-1,seen);
-            if(total<2)continue;
-            std::vector<int> done(g.size());int largest=0;
-            for(int w:g[v])if(!done[w])largest=std::max(largest,mass(g,n,w,v,done));
-            const int gain=total-1-largest;
-            if(gain>=(total+3)/4&&gain>bgain){best=v;bgain=gain;}
-        }
-        const int actual=satsolv::residual_separator(g,n,2);
-        assert(actual==best);active+=actual>=0;
-    }
-    assert(active>0);
-}
 int main() {
-    separator_graph_oracle();
-    satsolv::SolverSearchTestAccess::separator_invariants();
     specialized_heap_invariants();
     {
         satsolv::AdaptiveSearch x;

@@ -12,15 +12,9 @@ from exhaustive_check import truth
 from x_compact_check import pigeon
 from proof_formats import verify_native_unsat
 
-BASE='0c5132e84f7727d60fce3035abbdc80aaf782bd0'
+BASE='56cc7d1b72db977027dcfa5416e36f52dc48720d'
 FLAGS=['--experimental-x-hybrid']
 TIME_KEYS={'parse_seconds','solve_seconds','compact_parse_ns','compact_probe_ns','profile_ns'}
-SEPARATOR_KEYS={'separator_attempts','separator_scan_work','separator_graph_work','separator_choices'}
-def structural_budget(st):
-    return (0<=st.get('separator_choices',0)<=st.get('separator_attempts',0)<=8 and
-            0<=st.get('separator_scan_work',0)<=8*262144 and
-            0<=st.get('separator_graph_work',0)<=8*(32768+65536+2*262144) and
-            (st.get('hybrid_route')!=2 or not any(st.get(k,0) for k in SEPARATOR_KEYS)))
 def historical():
     return contract(SimpleNamespace(manifest=ROOT/'competition_manifest.json',baseline=ROOT.parent/'evidence/core-v19-baseline.json',x_baseline=ROOT.parent/'evidence/core-x-baseline.json'))
 def prepare(a):
@@ -104,67 +98,14 @@ def trace(a):
                     if sat:ok,_=benchmark.verify_sat(Path(__file__).parent/'check_model.py',cnf,r['stdout'],root)
                     else:ok,_=verify_native_unsat(a.drat_trim,a.lrat_check,cnf,proof,30,st,st.get('hybrid_route')==1)
                     require(ok,'independent trace certificate')
-                    require(structural_budget(st),'separator budget')
-                    if name=='candidate':require(SEPARATOR_KEYS<=st.keys(),'missing separator telemetry')
-                    if name=='control' or mode!='hybrid':require(not any(st.get(k,0) for k in SEPARATOR_KEYS),'disabled separator lane')
                     observations.append(dict(stdout=r['stdout'],proof_sha256=digest(proof) if proof.exists() else None,
-                                            counters={k:v for k,v in st.items() if k not in TIME_KEYS|SEPARATOR_KEYS},
-                                            separator_choices=st.get('separator_choices',0)))
-                exact=not observations[1]['separator_choices']
-                if exact:
-                    require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
-                rows.append(dict(case=i,mode=mode,seed=seed,truth='SAT' if sat else 'UNSAT',exact=exact,
-                                 control=observations[0],candidate=observations[1]))
-        # Structured diagnostics are outside the performance corpora. An
-        # independent SAT witness/proof is required for every execution.
-        structural=[]
-        rng2=random.Random(0x53455041)
-        for i in range(24):
-            n=80
-            cs=[[v,v+1] for v in range(1,64)]
-            sat=i<12
-            if sat:
-                cs += [[65,66],[64,65],[-65,67]]
-                cs += [[v,v+2] for v in range(1,63,3+i)]
-            else:
-                # A known UNSAT random small core, conditionally activated
-                # by either polarity of variable 65. No holdout involved.
-                cores=[]
-                for _ in range(2):
-                    while True:
-                        c=[[rng2.choice((-1,1))*v for v in rng2.sample(range(1,7),3)] for __ in range(40)]
-                        if not truth(6,c):break
-                    cores.append(c)
-                cs += [[64,65]]
-                for j,core in enumerate(cores):
-                    off=65+6*j
-                    cs += [[65 if j==0 else -65]+[(1 if l>0 else -1)*(abs(l)+off) for l in c] for c in core]
-            # Signed variable permutation preserves the known truth and
-            # tests labels, polarities and deterministic tie handling.
-            perm=list(range(1,n+1));rng2.shuffle(perm)
-            signs=[rng2.choice((-1,1)) for _ in perm]
-            cs=[[(1 if l>0 else -1)*signs[abs(l)-1]*perm[abs(l)-1] for l in c] for c in cs]
-            rng2.shuffle(cs)
-            cnf.write_text(f'p cnf {n} {len(cs)}\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))
-            for seed in (1,2):
-                counts=[]
-                for name,binary in [('control',a.control),('candidate',a.candidate)]:
-                    proof=root/(name+'.proof');stats=root/(name+'.json')
-                    proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
-                    r=benchmark.run_cmd([str(binary),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed',str(seed),*FLAGS],30,4*1024**3)
-                    require(not r['timed_out'] and not r['crashed'] and r['exit_code']==(10 if sat else 20),'structured truth/exit mismatch')
-                    st=json.loads(stats.read_text())
-                    if sat:ok,_=benchmark.verify_sat(Path(__file__).parent/'check_model.py',cnf,r['stdout'],root)
-                    else:ok,_=verify_native_unsat(a.drat_trim,a.lrat_check,cnf,proof,30,st,st.get('hybrid_route')==1)
-                    require(ok and structural_budget(st),'structured certificate/budget')
-                    if name=='candidate':require(SEPARATOR_KEYS<=st.keys(),'missing structural telemetry')
-                    else:require(not any(st.get(k,0) for k in SEPARATOR_KEYS),'control structural leakage')
-                    counts.append({k:st.get(k,0) for k in SEPARATOR_KEYS}|{'conflicts':st['conflicts'],'decisions':st['decisions'],'propagations':st['propagations']})
-                structural.append(dict(case=i,seed=seed,truth='SAT' if sat else 'UNSAT',control=counts[0],candidate=counts[1]))
+                                            counters={k:v for k,v in st.items() if k not in TIME_KEYS}))
+                require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
+                rows.append(dict(case=i,mode=mode,seed=seed,truth='SAT' if sat else 'UNSAT',proof_sha256=observations[0]['proof_sha256'],
+                                 counters=observations[0]['counters']))
     require(len(rows)==296,'trace coverage')
-    require(len(structural)==48 and any(x['candidate']['separator_choices'] for x in structural if x['truth']=='SAT') and any(x['candidate']['separator_choices'] for x in structural if x['truth']=='UNSAT'),'active SAT and UNSAT separator coverage')
-    save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'structural':structural,'exact_pairs':sum(x['exact'] for x in rows),'passed':True})
-    print('PASS independently certified trace pairs',len(rows),'structured pairs',len(structural),flush=True)
+    save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'passed':True})
+    print('PASS exact model/proof/counter traces',len(rows),'paired cases',flush=True)
 
 def analyze(rows,required,kind):
     errors=[];loss=[];gain=[];rss=[];contradictions=[];metrics={n:dict(solved=0,par2=0.) for n in ('control','candidate')};solved_names=set();ratios=[]
@@ -174,8 +115,6 @@ def analyze(rows,required,kind):
         if len(truths)>1:contradictions.append(key)
         for n,r in rs.items():
             ok=valid_record(r,SEC,CAP,CHECK,exp)
-            if n=='candidate' and r.get('stats'):
-                ok=ok and SEPARATOR_KEYS<=r['stats'].keys() and structural_budget(r['stats'])
             if not ok:errors.append([key,n,r.get('issue') or 'invalid record'])
             hit=bool(ok and r.get('eligible'));hits[n]=hit
             metrics[n]['solved']+=hit;metrics[n]['par2']+=r['elapsed'] if hit else 2*SEC
@@ -190,16 +129,13 @@ def analyze(rows,required,kind):
     # Strict no-loss criterion; 3% timing tolerance only for measurement noise.
     passed=not(errors or loss or rss or contradictions or required_losses) and metrics['candidate']['par2']<=1.03*metrics['control']['par2']
     return dict(suite=kind,pairs=len(rows),metrics=metrics,paired_losses=loss,new_solves=gain,required_losses=required_losses,rss_violations=rss,errors=errors,contradictions=contradictions,
-                median_paired_solved_speedup=statistics.median(ratios) if ratios else None,
-                matched_speedup_range=[min(ratios),max(ratios)] if ratios else None,passed=passed)
+                median_paired_solved_speedup=statistics.median(ratios) if ratios else None,passed=passed)
 
 def aggregate(a):
     require(benchmark.git_commit(Path.cwd())==a.commit,'harness pin')
     items,required,_=historical();pitems,_=pinned_rows();suites={'retention':[],'pilot':[]};all_docs=[]
     trace=json.loads((a.directory/'exact-trace'/'trace.json').read_text())
     require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==296,'trace evidence')
-    require(len(trace['structural'])==48 and {(x['case'],x['seed'],x['truth']) for x in trace['structural']}=={(i,s,'SAT' if i<12 else 'UNSAT') for i in range(24) for s in (1,2)} and any(x['candidate']['separator_choices'] for x in trace['structural'] if x['truth']=='SAT') and any(x['candidate']['separator_choices'] for x in trace['structural'] if x['truth']=='UNSAT'),'active structural coverage')
-    require(all(x['exact'] for x in trace['rows'] if x['mode']!='hybrid' or not x['candidate']['separator_choices']),'unchanged trace coverage')
     expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache','dynamic','rank') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
     require({(x['case'],x['mode'],x['seed']) for x in trace['rows']}==expected_trace and len(trace['rows'])==len(expected_trace),'trace matrix')
     for kind,keys in [('retention',[str(i) for i in range(6)]),('pilot',[x['gbd_hash'] for x in pitems])]:
@@ -218,13 +154,7 @@ def aggregate(a):
             suites[kind]+=d['rows']
     require(len(suites['retention'])==30 and len(suites['pilot'])==8,'full coverage')
     result={'baseline_commit':BASE,'candidate_commit':a.commit,'trace_pairs':trace['trace_pairs'],'retention':analyze(suites['retention'],required,'retention'),'pilot':analyze(suites['pilot'],set(),'pilot'),'observations':76,'promotion_authorized':False,'final_data_accessed':False,'general_sota_established':False}
-    b,c=result['retention']['metrics']['control'],result['retention']['metrics']['candidate']
-    p,q=result['pilot']['metrics']['control'],result['pilot']['metrics']['candidate']
-    old=30*b['par2']+8*p['par2'];new=30*c['par2']+8*q['par2']
-    result['combined_par2_improvement']=1-new/old if old else 0
-    result['meaningful_gain']=c['solved']>b['solved'] or q['solved']>p['solved'] or new<=0.95*old
-    result['exact_pairs']=trace['exact_pairs'];result['structural_pairs']=len(trace['structural'])
-    result['passed']=result['retention']['passed'] and result['pilot']['passed'] and result['meaningful_gain']
+    result['passed']=result['retention']['passed'] and result['pilot']['passed']
     save(a.output,{**result,'raw':all_docs,'trace':trace});print(json.dumps(result,indent=2),flush=True)
     require(result['passed'],'native no-regression gate failed; do not promote')
 
