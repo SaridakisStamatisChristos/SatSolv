@@ -219,6 +219,8 @@ private:
         bool used = false;
     };
 
+    // Cached mode stores the dense dual-polarity index; noncached mode
+    // retains the signed DIMACS literal. Both remain two-word records.
     struct Watcher {
         int clause = -1;
         int blocker = 0;
@@ -312,6 +314,11 @@ private:
 
     static int var(int lit) noexcept { return lit < 0 ? -lit : lit; }
     int lit_index(int lit) const noexcept;
+    static int index_literal(int index) noexcept {
+        const int v=(index>>1)+1;return (index&1)?-v:v;
+    }
+    int watch_key(int lit) const noexcept {return config_.literal_cache?lit_index(lit):lit;}
+    int watch_literal(int key) const noexcept {return config_.literal_cache?index_literal(key):key;}
     int value_lit(int lit) const noexcept;
     int decision_level() const noexcept { return static_cast<int>(trail_lim_.size()); }
     bool timed_out() const;
