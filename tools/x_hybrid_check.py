@@ -14,7 +14,7 @@ def main():
     for flag in ('binary','drat-trim','lrat-check','output'):p.add_argument('--'+flag,type=Path,required=True)
     a=p.parse_args();rows=[];rng=random.Random(0x58485942)
     rootrepo=Path(__file__).resolve().parents[1]
-    flags=json.loads((rootrepo/'evidence/core-x-baseline.json').read_text())['flags']+['--x-walk-decision-gap','131072']
+    flags=json.loads((rootrepo/'evidence/core-x-baseline.json').read_text())['flags']+['--x-walk-decision-gap','131072','--experimental-tiered-reduction']
     with tempfile.TemporaryDirectory() as td:
         root=Path(td);cnf=root/'original.cnf';proof=root/'proof';stats=root/'stats.json'
         checker=Path(__file__).resolve().parent/'check_model.py'

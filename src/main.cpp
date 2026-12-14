@@ -65,6 +65,7 @@ void usage(std::ostream& os) {
           "  --experimental-watched-vivify enable bounded watched vivification\n"
           "  --experimental-eliminate enable clause-non-growing bounded resolution\n"
           "  --experimental-dynamic-lbd update learnt quality on reuse\n"
+          "  --experimental-tiered-reduction middle-tier reuse and growing GC interval\n"
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
@@ -378,6 +379,7 @@ int main(int argc, char** argv) {
             if (arg == "--experimental-target-phases") { config.target_phases = true; continue; }
             if (arg == "--experimental-reason-bump") { config.reason_bump = true; continue; }
             if (arg == "--experimental-recent-use") { config.recent_use = true; continue; }
+            if (arg == "--experimental-tiered-reduction") { config.tiered_reduction = true; continue; }
             if (arg == "--experimental-short-ssr") { config.short_ssr = true; continue; }
             if (arg == "--experimental-implication-strengthen") { config.implication_strengthen = true; continue; }
             if (arg == "--strengthen-keep-activity") { config.strengthen_keep_activity = true; continue; }
@@ -447,6 +449,7 @@ int main(int argc, char** argv) {
                 config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
                 config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
                 config.x_cooperate=true;config.x_walk_decision_gap=131072;
+                config.tiered_reduction=true;
             }
         }
         // Profiling is diagnostic only. The packed lane currently has no

@@ -144,6 +144,7 @@ void Solver::reset(int variables) {
     restart_index_ = 1;
     conflicts_since_restart_ = 0;
     next_restart_ = static_cast<std::uint64_t>(config_.restart_base) * luby(restart_index_);
+    next_reduce_=reduction_gap_=static_cast<std::uint64_t>(config_.reduce_interval);
     vivify_ignored_ = -1;
     vivify_left_ = 0;
     next_vivify_ = 2000;
@@ -191,6 +192,8 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
     clause.scan_cursor = 2;
     clause.learnt = learnt;
     clause.birth_lbd = lbd;
+    // New middle-tier clauses receive one collection interval of grace.
+    clause.used = config_.tiered_reduction && learnt && lbd>2 && lbd<=6;
     // First-UIP learning has one unique current level, occupied by its UIP.
     // Rank policy counts antecedent levels, excluding that implied variable.
     clause.lbd = learnt && config_.rank_lbd && search_active_ ? std::max(1, lbd - 1) : lbd;
@@ -1021,7 +1024,7 @@ void Solver::minimize_clause(std::vector<int>& clause) {
 }
 
 void Solver::analyze(int conflict_clause, std::vector<int>& learnt, int& backtrack) {
-    if(config_.specialized_hotpath&&!config_.recent_use&&!config_.dynamic_lbd&&!config_.rank_lbd&&!config_.reason_bump)
+    if(config_.specialized_hotpath&&!config_.recent_use&&!config_.tiered_reduction&&!config_.dynamic_lbd&&!config_.rank_lbd&&!config_.reason_bump)
         analyze_impl<false>(conflict_clause,learnt,backtrack);
     else analyze_impl<true>(conflict_clause,learnt,backtrack);
 }
@@ -1041,7 +1044,8 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
         if (c.deleted) throw std::logic_error("conflict analysis reached deleted clause");
         if (c.learnt) c.activity += clause_inc_;
         if constexpr(Extras){
-        if (config_.recent_use && search_active_ && c.learnt) c.used = true;
+        if (c.learnt && ((config_.recent_use && search_active_) ||
+            (config_.tiered_reduction && c.birth_lbd>2 && c.birth_lbd<=6))) c.used = true;
         if (config_.dynamic_lbd && search_active_ && c.learnt && c.lbd > 2) {
             ++level_epoch_;
             if (level_epoch_ == 0) { std::fill(level_marks_.begin(), level_marks_.end(), 0); level_epoch_ = 1; }
@@ -1154,6 +1158,21 @@ void Solver::compact_clause_arena() {
     dead_literals_ = 0; dead_descriptors_ = 0; ++stats_.descriptor_compactions;
 }
 
+void Solver::maybe_reduce_database() {
+    const auto base=static_cast<std::uint64_t>(config_.reduce_interval);
+    if(!config_.tiered_reduction){
+        if(stats_.conflicts%base==0U)reduce_database();
+        return;
+    }
+    if(stats_.conflicts<next_reduce_)return;
+    reduce_database();
+    // Deterministic additive growth, capped at 16 times the starting
+    // interval. No unbounded postponement or benchmark-dependent tuning.
+    reduction_gap_=std::min(base*16,reduction_gap_+std::max<std::uint64_t>(1,base/4));
+    const auto limit=std::numeric_limits<std::uint64_t>::max();
+    next_reduce_=reduction_gap_>limit-stats_.conflicts?limit:stats_.conflicts+reduction_gap_;
+}
+
 void Solver::reduce_database() {
     ProfileScope profile(*this, ProfilePhase::Reduction);
     ++stats_.reductions;
@@ -1166,7 +1185,8 @@ void Solver::reduce_database() {
         const bool critical = protected_clause(c);
         if (critical) { ++protected_count; protected_literals += c.size; }
         if (c.size <= 2 || c.birth_lbd <= 2) ++birth_count;
-        const bool used = config_.recent_use && search_active_ && c.used;
+        const bool used = c.used && ((config_.recent_use && search_active_) ||
+            (config_.tiered_reduction && c.birth_lbd>2 && c.birth_lbd<=6));
         c.used = false;
         if (critical || clause_locked(cid)) continue;
         if (used) { ++stats_.recent_use_kept; continue; }
@@ -1628,7 +1648,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         next_target_reset_ = target_window_ > limit - stats_.conflicts ? limit : stats_.conflicts + target_window_;
                     }
 
-                    if (stats_.conflicts % static_cast<std::uint64_t>(config_.reduce_interval) == 0U) reduce_database();
+                    maybe_reduce_database();
                     if (config_.x_restarts ? x_search_.restart_due(conflicts_since_restart_,next_restart_) : conflicts_since_restart_ >= next_restart_) {
                         cancel_until(0);
                         ++stats_.restarts;

@@ -129,6 +129,40 @@ struct SolverSearchTestAccess {
         assert(!solver.clauses_[1].deleted && !solver.clauses_[2].deleted);
     }
 
+    static void tiered_reduction_policy(){
+        SolverConfig cfg;cfg.tiered_reduction=true;cfg.reduce_interval=8;
+        Solver solver(cfg);solver.reset(16);
+        const int core=solver.add_clause({1,2,3},true,2);
+        const int mid=solver.add_clause({1,2,4},true,6);
+        const int locked=solver.add_clause({1,2,5},true,8);
+        const int binary=solver.add_clause({1,6},true,8);
+        solver.clauses_[static_cast<std::size_t>(locked)].reason_refs=1;
+        for(int v=7;v<=16;++v)solver.add_clause({1,2,v},true,8);
+        assert(solver.clauses_[static_cast<std::size_t>(mid)].used);
+        solver.stats_.conflicts=7;solver.maybe_reduce_database();
+        assert(solver.stats_.reductions==0);
+        solver.stats_.conflicts=8;solver.maybe_reduce_database();
+        assert(solver.stats_.reductions==1&&solver.next_reduce_==18&&solver.reduction_gap_==10);
+        assert(!solver.clauses_[static_cast<std::size_t>(mid)].deleted&&solver.stats_.recent_use_kept==1);
+        assert(!solver.clauses_[static_cast<std::size_t>(mid)].used);
+        solver.clauses_[static_cast<std::size_t>(mid)].used=true;
+        solver.stats_.conflicts=18;solver.maybe_reduce_database();
+        assert(solver.stats_.reductions==2&&solver.next_reduce_==30&&solver.reduction_gap_==12);
+        assert(!solver.clauses_[static_cast<std::size_t>(mid)].deleted&&solver.stats_.recent_use_kept==2);
+        for(int i=0;i<100;++i){
+            solver.stats_.conflicts=solver.next_reduce_;solver.maybe_reduce_database();
+        }
+        assert(solver.reduction_gap_==128);
+        assert(!solver.clauses_[static_cast<std::size_t>(core)].deleted);
+        assert(!solver.clauses_[static_cast<std::size_t>(locked)].deleted);
+        assert(!solver.clauses_[static_cast<std::size_t>(binary)].deleted);
+        // A stale middle-tier clause is eligible for ordinary reduction;
+        // it need not disappear if it is the sole remaining candidate.
+        assert(!solver.clauses_[static_cast<std::size_t>(mid)].used);
+        solver.reset(16);
+        assert(solver.next_reduce_==8&&solver.reduction_gap_==8&&solver.stats_.reductions==0);
+    }
+
     static void targets_and_reason_budget() {
         SolverConfig config; config.target_phases = true; config.reason_bump = true;
         Solver solver(config); solver.reset(5);
@@ -568,6 +602,7 @@ int main() {
     assert(rup({{-2,3},{-3,4},{1,2,4,5,6},{1,2,4,5,-6}},witness,12));
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
+    satsolv::SolverSearchTestAccess::tiered_reduction_policy();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
     satsolv::SolverSearchTestAccess::deep_minimization();
