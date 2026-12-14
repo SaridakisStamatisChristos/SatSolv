@@ -28,6 +28,9 @@ def run(a):
             resource=[SEC,CHECK,CAP,4],identity=item,order=order(idx),resolved=resolved,records=records,final_data_accessed=False))
 def aggregate(a):
     items,_=pinned_rows();commit=benchmark.git_commit(Path.cwd());docs=[]
+    cert=json.loads((a.directory/'modern-certified'/'modern-certified.json').read_text())
+    require(cert['commit']==commit and cert['passed'] and not cert['final_data_accessed'],'integrated certificate source pin')
+    require(cert['certified']>=410 and cert['certified']==len(cert['rows']) and all(r['verified'] for r in cert['rows']),'incomplete integrated certificate matrix')
     metrics={k:dict(solved=0,par2=0.,errors=[],losses=[],gains=[],rss_violations=[]) for k in ARMS}
     contradictions=[]
     for i,item in enumerate(items):
@@ -55,7 +58,7 @@ def aggregate(a):
         m['promising']=arm!='baseline' and integrity and not m['losses'] and m['par2']<=1.03*b['par2'] and (bool(m['gains']) or m['improvement']>=.05)
     ranking=sorted(list(ARMS)[1:],key=lambda k:(-metrics[k]['solved'],metrics[k]['par2'],k))
     selected=next((k for k in ranking if metrics[k]['promising']),None)
-    result=dict(commit=commit,observations=32,metrics=metrics,contradictions=contradictions,integrity_passed=integrity,
+    result=dict(commit=commit,observations=32,certified=cert['certified'],metrics=metrics,contradictions=contradictions,integrity_passed=integrity,
         ranking=ranking,selected_for_full_qualification=selected,qualified=False,promotion_authorized=False,final_data_accessed=False)
     save(a.output,{**result,'raw':docs});print(json.dumps(result,indent=2),flush=True)
     require(integrity,'screen execution/certification integrity failure')

@@ -80,7 +80,7 @@ def main():
         hashes = []
         for flags in ([], SSR + GRAPH + ['--strengthen-budget', '0'],
                       ['--experimental-root-probe', '--probe-start', '0', '--probe-budget', '0']):
-            p = subprocess.run([str(binary), str(root/'case.cnf'), '--proof', str(root/'zero.drat'), *flags], capture_output=True, timeout=30)
+            p = subprocess.run([str(binary), str(root/'case.cnf'), '--legacy', '--proof', str(root/'zero.drat'), *flags], capture_output=True, timeout=30)
             assert p.returncode in (10, 20)
             hashes.append((p.returncode, p.stdout, (root/'zero.drat').read_bytes()))
         assert hashes[0] == hashes[1] == hashes[2]
@@ -95,7 +95,7 @@ def main():
         clauses = [tuple(-v if bits & (1 << (v-1)) else v for v in range(1, 15)) for bits in range(1 << 14)]
         clauses += [(-15, 16), (-15, 17), (-16, -17, 18)]
         exhaustive_check.write_cnf(cnf, 18, clauses)
-        command = [str(binary), str(cnf), '--proof', str(proof), '--stats-json', str(stats),
+        command = [str(binary), str(cnf), '--legacy', '--proof', str(proof), '--stats-json', str(stats),
                    '--experimental-root-probe', '--probe-start', '7000', '--probe-budget', '1000000', '--reduce-interval', '100']
         p = subprocess.run(command, capture_output=True, text=True, timeout=120)
         assert p.returncode == 20, (p.returncode, p.stderr)

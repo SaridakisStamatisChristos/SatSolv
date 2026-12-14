@@ -108,6 +108,7 @@ def main():
     ap.add_argument('--minisat',type=Path)
     ap.add_argument('--kissat',type=Path)
     ap.add_argument('--drat-trim',type=Path,required=True)
+    ap.add_argument('--lrat-check',type=Path,help='Independent checker for native Hybrid LRAT certificates')
     ap.add_argument('--time-limit',type=float,default=60.0)
     ap.add_argument('--verification-time-limit',type=float,default=300.0,
                     help='Wall-clock seconds allowed for independent proof verification per UNSAT result')
@@ -118,6 +119,7 @@ def main():
     manifest=json.loads(a.manifest.read_text()); rows=[]; memory=int(a.memory_gib*(1024**3))
     checker=Path(__file__).resolve().parent/'check_model.py'
     toolchain={'satsolv':capture_version(a.satsolv),'drat_trim':capture_version(a.drat_trim)}
+    if a.lrat_check: toolchain['lrat_check']=capture_version(a.lrat_check)
     if a.minisat: toolchain['minisat']=capture_version(a.minisat)
     if a.kissat: toolchain['kissat']=capture_version(a.kissat)
     certification_violations=[]
@@ -134,7 +136,20 @@ def main():
         logical='TIMEOUT' if r['timed_out'] else classify(r['stdout'])
         verified=False; verification={'exit_code':None,'stdout':'','stderr':'not run'}
         if logical=='SAT': verified,verification=verify_sat(checker,cnf,r['stdout'],work,a.verification_time_limit)
-        elif logical=='UNSAT': verified,verification=verify_unsat(a.drat_trim.resolve(),cnf,proof,a.verification_time_limit)
+        elif logical=='UNSAT':
+            # Default Hybrid can emit LRAT for its algebraic detector. Never
+            # send that proof to a DRAT checker, or retry after a failed certificate.
+            try: native_stats=json.loads(stats.read_text()) if stats.is_file() else {}
+            except (OSError,ValueError): native_stats={}
+            if isinstance(native_stats,dict) and native_stats.get('proof_format')=='lrat':
+                if a.lrat_check:
+                    from proof_formats import verify_native_unsat
+                    verified,verification=verify_native_unsat(a.drat_trim.resolve(),a.lrat_check.resolve(),
+                        cnf,proof,a.verification_time_limit,native_stats,native_stats.get('hybrid_route')==1)
+                else:
+                    verification={'exit_code':None,'stdout':'','stderr':'native LRAT requires --lrat-check'}
+            else:
+                verified,verification=verify_unsat(a.drat_trim.resolve(),cnf,proof,a.verification_time_limit)
         sat_record=dict(r)
         sat_record.update({'result':logical,'verified':verified,'verification':verification,'proof_bytes':proof.stat().st_size if proof.exists() else 0})
         if stats.exists():

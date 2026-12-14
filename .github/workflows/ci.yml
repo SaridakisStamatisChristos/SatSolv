@@ -77,11 +77,11 @@ jobs:
         shell: bash
         run: |
           set +e
-          build/satsolv tests/cnf/unsat_basic.cnf --proof unsat_basic.drat
+          build/satsolv tests/cnf/unsat_basic.cnf --legacy --proof unsat_basic.drat
           rc1=$?
-          build/satsolv tests/cnf/unsat_units.cnf --proof unsat_units.drat
+          build/satsolv tests/cnf/unsat_units.cnf --legacy --proof unsat_units.drat
           rc2=$?
-          build/satsolv tests/cnf/empty_clause.cnf --proof empty_clause.drat
+          build/satsolv tests/cnf/empty_clause.cnf --legacy --proof empty_clause.drat
           rc3=$?
           set -e
           test "$rc1" -eq 20 && test "$rc2" -eq 20 && test "$rc3" -eq 20
@@ -95,6 +95,7 @@ jobs:
             --root . \
             --satsolv build/satsolv \
             --drat-trim /tmp/drat-trim-bin \
+            --lrat-check /tmp/lrat-check \
             --time-limit 5 \
             --memory-gib 4 \
             --output benchmarks/results/ci-smoke.json

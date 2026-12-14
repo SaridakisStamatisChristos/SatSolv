@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Install native compression development dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zlib1g-dev liblzma-dev
       - run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_REQUIRE_COMPRESSION=ON
           cmake --build build -j2
@@ -54,6 +56,8 @@ jobs:
       CASE: ${{ matrix.case }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install native compression development dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zlib1g-dev liblzma-dev
       - run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_REQUIRE_COMPRESSION=ON
           cmake --build build -j2
@@ -69,7 +73,7 @@ jobs:
           path: result.json
   aggregate:
     needs: [pilot,certify,windows]
-    if: always() && !cancelled()
+    if: ${{ success() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +81,10 @@ jobs:
         with:
           pattern: modern-pilot-*
           path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: modern-certified
+          path: evidence/modern-certified
       - run: python3 tools/x_modern_integrated_screen.py aggregate --directory evidence --output summary.json
       - uses: actions/upload-artifact@v4
         if: always()

@@ -47,7 +47,7 @@ def main():
                 flags = ['--experimental-eliminate', '--eliminate-budget', str(budget)] if a.eliminate else ['--experimental-watched-vivify', '--vivify-budget', str(budget)]
                 if a.combined: flags += ['--experimental-watched-vivify', '--experimental-eliminate', '--experimental-simplify', '--experimental-dynamic-lbd']
                 if seed == 1: flags.append('--no-congruence')
-                p = subprocess.run([str(a.binary.resolve()), str(cnf), '--seed', str(seed), '--proof', str(proof), '--stats-json', str(stats), *flags], capture_output=True, text=True, timeout=20)
+                p = subprocess.run([str(a.binary.resolve()), str(cnf), '--legacy', '--seed', str(seed), '--proof', str(proof), '--stats-json', str(stats), *flags], capture_output=True, text=True, timeout=20)
                 assert p.returncode == (10 if expected else 20), (clauses, flags, p.returncode, p.stderr)
                 out.write_text(p.stdout)
                 if expected:

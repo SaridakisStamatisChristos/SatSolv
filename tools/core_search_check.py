@@ -31,7 +31,7 @@ def run_case(binary, n, clauses, flags, root, verifier):
     cnf, proof, output, stats = [root/x for x in ('case.cnf','case.drat','case.out','case.json')]
     exhaustive_check.write_cnf(cnf, n, clauses)
     expected = exhaustive_check.truth(n, clauses)
-    p = subprocess.run([str(binary), str(cnf), '--proof', str(proof), '--stats-json', str(stats), *flags], capture_output=True, text=True, timeout=30)
+    p = subprocess.run([str(binary), str(cnf), '--legacy', '--proof', str(proof), '--stats-json', str(stats), *flags], capture_output=True, text=True, timeout=30)
     assert p.returncode == (10 if expected else 20), (n, clauses, flags, p.returncode, p.stderr)
     output.write_text(p.stdout)
     if expected:
@@ -92,7 +92,7 @@ def main():
         for flags in (['--experimental-rank-lbd','--experimental-dynamic-lbd'],
                       ['--experimental-target-phases','--target-window','0'],
                       ['--reason-bump-budget','-1']):
-            p = subprocess.run([str(binary),str(root/'case.cnf'),*flags],capture_output=True,text=True)
+            p = subprocess.run([str(binary),str(root/'case.cnf'),'--legacy',*flags],capture_output=True,text=True)
             assert p.returncode == 2, (flags,p.returncode,p.stderr)
     print(f'PASS: {sat+unsat} search-policy original-CNF truth/model/RUP checks ({sat} SAT, {unsat} UNSAT); external DRAT {bool(verifier)}')
     if a.pressure:
@@ -107,7 +107,7 @@ def main():
                             ('target-reason',['--experimental-target-phases','--experimental-reason-bump']),
                             ('delayed-all',['--experimental-rank-lbd','--experimental-target-phases','--experimental-reason-bump','--experimental-recent-use','--search-warmup','1000'])]:
             proof, stats = root/(name+'.drat'),root/(name+'.json')
-            command = [str(binary),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--reduce-interval','100','--target-window','2',*flags]
+            command = [str(binary),str(cnf),'--legacy','--proof',str(proof),'--stats-json',str(stats),'--reduce-interval','100','--target-window','2',*flags]
             p = subprocess.run(command,capture_output=True,text=True,timeout=120)
             assert p.returncode == 20, (name,p.returncode,p.stderr)
             s = json.loads(stats.read_text())
