@@ -16,21 +16,21 @@ class PackedSolver {
     SolverStats stats_{};
     // Diagnostic-only exclusive wall-clock attribution. No clock reads
     // are added to the unprofiled propagation inner loop.
-    ProfilePhase phase_=ProfilePhase::Setup;
+    ProfilePhase profile_phase_=ProfilePhase::Setup;
     Clock::time_point phase_start_=start_;
     void switch_phase(ProfilePhase next) noexcept {
-        if(!cfg_.profile_core||next==phase_)return;
+        if(!cfg_.profile_core||next==profile_phase_)return;
         const auto now=Clock::now();
         const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-phase_start_).count();
-        stats_.profile_ns[static_cast<std::size_t>(phase_)]+=static_cast<std::uint64_t>(std::max<std::int64_t>(0,elapsed));
-        phase_=next;phase_start_=now;++stats_.profile_clock_switches;
+        stats_.profile_ns[static_cast<std::size_t>(profile_phase_)]+=static_cast<std::uint64_t>(std::max<std::int64_t>(0,elapsed));
+        profile_phase_=next;phase_start_=now;++stats_.profile_clock_switches;
     }
     class PhaseScope {
         PackedSolver& owner_;
         ProfilePhase previous_;
     public:
         PhaseScope(PackedSolver& owner,ProfilePhase next) noexcept
-            :owner_(owner),previous_(owner.phase_){owner_.switch_phase(next);}
+            :owner_(owner),previous_(owner.profile_phase_){owner_.switch_phase(next);}
         ~PhaseScope(){owner_.switch_phase(previous_);}
         PhaseScope(const PhaseScope&)=delete;
         PhaseScope& operator=(const PhaseScope&)=delete;
@@ -504,7 +504,7 @@ class PackedSolver {
         const auto end=Clock::now();
         if(cfg_.profile_core){
             const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(end-phase_start_).count();
-            stats_.profile_ns[static_cast<std::size_t>(phase_)]+=static_cast<std::uint64_t>(std::max<std::int64_t>(0,elapsed));
+            stats_.profile_ns[static_cast<std::size_t>(profile_phase_)]+=static_cast<std::uint64_t>(std::max<std::int64_t>(0,elapsed));
         }
         stats_.solve_seconds=std::chrono::duration<double>(end-start_).count();
         out.stats=stats_;return out;

@@ -9,6 +9,7 @@ from pathlib import Path
 import benchmark
 from x_compact_check import pigeon
 from exhaustive_check import truth
+from proof_formats import verify_native_unsat
 
 COUNTERS = ('conflicts','decisions','propagations','restarts','learnt_clauses',
             'deleted_learnt_clauses','max_trail','proof_bytes')
@@ -21,11 +22,12 @@ def cpu():
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ('binary','drat-trim','output'):
+    for name in ('binary','drat-trim','lrat-check','output'):
         p.add_argument('--'+name,type=Path,required=True)
     a=p.parse_args()
     binary=a.binary.resolve()
     checker=a.drat_trim.resolve()
+    lrat=a.lrat_check.resolve()
     rows=[]
     cases=[('sat-chain',10000,[[1]]+[[-i,i+1] for i in range(1,10000)],True),
            ('empty-sat',0,[],True),('empty-unsat',0,[[]],False),
@@ -50,6 +52,8 @@ def main():
                     stats.unlink(missing_ok=True)
                     cmd=[str(binary),str(cnf),'--experimental-x-'+lane,'--seed','1',
                          '--proof',str(proof),'--stats-json',str(stats)]
+                    if lane=='compact' and name.startswith('pigeon-'):
+                        cmd.extend(('--x-compact-gc-clauses','8'))
                     if enabled:
                         cmd.append('--profile-core')
                     begin=cpu()
@@ -62,7 +66,7 @@ def main():
                     if sat:
                         ok,detail=benchmark.verify_sat(Path(__file__).with_name('check_model.py'),cnf,run['stdout'],root)
                     else:
-                        ok,detail=benchmark.verify_unsat(checker,cnf,proof,300)
+                        ok,detail=verify_native_unsat(checker,lrat,cnf,proof,300,st,lane=='hybrid')
                     assert ok,(name,lane,enabled,detail)
                     phases=st['profile_ns']
                     assert set(phases)==PHASES and all(type(v) is int and v>=0 for v in phases.values()),st
@@ -85,7 +89,8 @@ def main():
                 rows.append({'case':name,'lane':lane,'sat':sat,'off':off,'on':on})
     a.output.write_text(json.dumps({'status':'PASS','pairs':len(rows),'observations':2*len(rows),
         'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),
-        'checker_sha256':hashlib.sha256(checker.read_bytes()).hexdigest(),
+        'checker_sha256':{'drat':hashlib.sha256(checker.read_bytes()).hexdigest(),
+                          'lrat':hashlib.sha256(lrat.read_bytes()).hexdigest()},
         'final_data_accessed':False,'rows':rows},indent=2)+'\n')
     print('PASS Omega A1 paired instrumentation',len(rows),'pairs')
 if __name__=='__main__':

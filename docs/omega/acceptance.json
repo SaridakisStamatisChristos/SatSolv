@@ -14,7 +14,8 @@
       "evidence": [
         "src/compact_solver.cpp",
         "tools/omega_a1_check.py",
-        ".github/workflows/omega-a1.yml"
+        ".github/workflows/omega-a1.yml",
+        "failed compile: run 49422213723 job 152125301486; repair R1"
       ],
       "obligations": [
         "Observe focused CI",

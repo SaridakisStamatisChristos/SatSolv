@@ -1,18 +1,6 @@
 name: SatSolv-X integrated modernization certification and selection
+# Preserve the integrated comparison for explicit qualification, not every kernel edit.
 on:
-  push:
-    branches: ['research/satsolv-x-qualification']
-    paths:
-      - 'src/**'
-      - 'include/**'
-      - 'tests/test_modern.cpp'
-      - 'tests/test_ipasir.cpp'
-      - 'CMakeLists.txt'
-      - 'tools/modern_check.py'
-      - 'tools/prepare_lrat_checker.py'
-      - 'tools/lrat_checker_check.py'
-      - 'tools/x_modern_integrated_screen.py'
-      - '.github/workflows/x-modern-integrated.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -23,3 +23,6 @@ Keep Hybrid default and all modernization features. Reuse existing general phase
 
 ## Immutable promotion contract
 60 s solver / 4 GiB AS / 2 GiB output / 300 s independent verification. Matched CPU and original CNF, pinned binary/checker, no required or paired verified losses/errors/contradictions/resource violations, suite PAR2 regression at most 3%, and at least one new verified solve or at least 5% combined weighted PAR2 improvement. Training for experiments, validation for selection, 167 protected final only after freeze. No SOTA claim from exposed coverage. Sequential and parallel results separate.
+
+## A1 repair record OMEGA-A1-001-R1
+Focused run 49422213723 diagnostic failed to compile: new phase_ member collided with existing saved-polarity phase_ vector. Rename only profiler member; no search or acceptance changes. Inspection also found Hybrid may emit LRAT, so use existing strict native proof-format dispatch and both pinned checkers, and exercise forced Compact GC. The previously automatic integrated modernization selection workflow was also triggered by the initial source commit (49422213539); retain its implementation but make its trigger manual to avoid rerunning a completed comparison on every Omega kernel edit. Ordinary CI and the focused diagnostic remain enabled. New native results pending.
