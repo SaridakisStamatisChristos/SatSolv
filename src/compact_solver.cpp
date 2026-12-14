@@ -14,6 +14,27 @@ class PackedSolver {
     const SolverConfig& cfg_;
     Clock::time_point start_=Clock::now();
     SolverStats stats_{};
+    // Diagnostic-only exclusive wall-clock attribution. No clock reads
+    // are added to the unprofiled propagation inner loop.
+    ProfilePhase phase_=ProfilePhase::Setup;
+    Clock::time_point phase_start_=start_;
+    void switch_phase(ProfilePhase next) noexcept {
+        if(!cfg_.profile_core||next==phase_)return;
+        const auto now=Clock::now();
+        const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-phase_start_).count();
+        stats_.profile_ns[static_cast<std::size_t>(phase_)]+=static_cast<std::uint64_t>(std::max<std::int64_t>(0,elapsed));
+        phase_=next;phase_start_=now;++stats_.profile_clock_switches;
+    }
+    class PhaseScope {
+        PackedSolver& owner_;
+        ProfilePhase previous_;
+    public:
+        PhaseScope(PackedSolver& owner,ProfilePhase next) noexcept
+            :owner_(owner),previous_(owner.phase_){owner_.switch_phase(next);}
+        ~PhaseScope(){owner_.switch_phase(previous_);}
+        PhaseScope(const PhaseScope&)=delete;
+        PhaseScope& operator=(const PhaseScope&)=delete;
+    };
     std::ofstream proof_;
     bool proving_=false,root_bad_=false,heap_ready_=false;
     int n_=0;
@@ -52,6 +73,7 @@ class PackedSolver {
         proof_.put(static_cast<char>(b));++stats_.proof_bytes;
     }
     void log(const std::vector<int>& row,bool deletion=false){
+        PhaseScope scope(*this,ProfilePhase::Proof);
         if(!proving_)return;
         if(cfg_.x_proof_byte_cap){
             if(stats_.proof_bytes>cfg_.x_proof_byte_cap)throw ProofBudgetExceeded{};
@@ -85,6 +107,7 @@ class PackedSolver {
         }
     }
     U append(const std::vector<int>& row){
+        PhaseScope scope(*this,ProfilePhase::Insert);
         if(off_.size()-1>=static_cast<std::size_t>(std::numeric_limits<int>::max()/2)||
            row.size()>static_cast<std::size_t>(nil)-lits_.size())
             throw std::length_error("compact clause/index limit");
@@ -173,6 +196,10 @@ class PackedSolver {
     }
     // Conflict id; -1 is fixed point, -2 is a deadline.
     int propagate(){
+        return cfg_.profile_core?propagate_impl<true>():propagate_impl<false>();
+    }
+    template<bool Profile> int propagate_impl(){
+        PhaseScope scope(*this,ProfilePhase::Propagation);
         while(q_<trail_.size()){
             if(poll())return -2;
             const int false_lit=-trail_[q_++];++stats_.propagations;
@@ -180,9 +207,13 @@ class PackedSolver {
             while(*link!=nil){
                 if(poll())return -2;
                 const U node=*link,c=node/2,slot=node&1U,begin=off_[c],end=off_[c+1];
+                if constexpr(Profile){
+                    ++stats_.watch_visits;
+                    if(end-begin==2)++stats_.binary_edges_scanned;
+                }
                 const U watched=begin+slot,other=begin+(slot^1U);
                 const int b=lits_[other];
-                if(val(b)==1){link=&next_[node];continue;}
+                if(val(b)==1){if constexpr(Profile)++stats_.blocker_hits;link=&next_[node];continue;}
                 U k=begin+2;
                 while(k<end&&val(lits_[k])==0){++k;if(poll())return -2;}
                 if(k<end){
@@ -198,6 +229,7 @@ class PackedSolver {
         return -1;
     }
     void cancel(int target){
+        PhaseScope scope(*this,ProfilePhase::Backtrack);
         if(depth()<=target)return;
         const auto keep=static_cast<std::size_t>(cuts_[static_cast<std::size_t>(target)]);
         for(std::size_t i=trail_.size();i>keep;--i){
@@ -208,6 +240,7 @@ class PackedSolver {
         trail_.resize(keep);cuts_.resize(static_cast<std::size_t>(target));q_=keep;
     }
     void decide(int l){
+        PhaseScope scope(*this,ProfilePhase::Branch);
         cuts_.push_back(static_cast<U>(trail_.size()));++stats_.decisions;
         if(!enqueue(l,-1))throw std::logic_error("compact decision assigned");
     }
@@ -223,6 +256,7 @@ class PackedSolver {
     // Four deterministic phase/order probes. No proof additions; on
     // conflict restore the root trail before entering regular CDCL.
     int lucky(){
+        PhaseScope scope(*this,ProfilePhase::Heuristics);
         for(int mode=0;mode<4;++mode){
             ++stats_.compact_lucky_attempts;bool conflict=false;
             for(int step=1;step<=n_;++step){
@@ -240,6 +274,7 @@ class PackedSolver {
         return 0;
     }
     bool init_heap(){
+        PhaseScope scope(*this,ProfilePhase::Setup);
         const auto count=static_cast<std::size_t>(n_)+1;
         score_.assign(count,0.0);rank_.resize(count);
         for(int l:lits_){++score_[vi(l)];if(poll())return false;}
@@ -338,6 +373,7 @@ class PackedSolver {
     // Compact the learned suffix in place, remap every live reason, rebuild
     // both watch slots from the retained clauses, and preserve the trail.
     void collect(){
+        PhaseScope scope(*this,ProfilePhase::Reduction);
         const auto count=off_.size()-1-original_end_;
         if(!count)return;
         if(quality_.size()!=count)throw std::logic_error("compact quality identity");
@@ -364,6 +400,7 @@ class PackedSolver {
         std::vector<std::uint8_t> drop(count,0);
         const auto remove=(candidates.size()+1)/2;
         for(std::size_t j=0;j<remove;++j)drop[candidates[j]]=1;
+        PhaseScope compaction_scope(*this,ProfilePhase::Compaction);
         U write=original_end_,pos=static_cast<U>(original_literals_);
         std::size_t saved=0;
         std::vector<int> deleted;
@@ -406,6 +443,7 @@ class PackedSolver {
         next_gc_literals_=std::min(literal_cap_,std::max<std::size_t>(262144,literal_live+std::max<std::size_t>(131072,literal_live/2)));
     }
     int analyze(int conflict,std::vector<int>& learned){
+        PhaseScope scope(*this,ProfilePhase::Analysis);
         learned.clear();learned.push_back(0);
         int p=0,path=0;std::size_t cursor=trail_.size();
         do {
@@ -433,14 +471,17 @@ class PackedSolver {
         return back;
     }
     int branch(){
+        PhaseScope scope(*this,ProfilePhase::Branch);
         while(!heap_.empty()){
             const int v=heap_.pop();if(value_[static_cast<std::size_t>(v)]<0)return phase_[static_cast<std::size_t>(v)]?v:-v;
         }
         return 0;
     }
     SolveOutput finish(SolveResult r){
+        switch_phase(ProfilePhase::Finalization);
         if(r==SolveResult::Unsat)log({});
         if(proving_){
+            PhaseScope proof_scope(*this,ProfilePhase::Proof);
             proof_.flush();if(!proof_)throw std::runtime_error("compact proof flush failed");
             proof_.close();if(proof_.fail())throw std::runtime_error("compact proof close failed");
         }
@@ -460,7 +501,12 @@ class PackedSolver {
             sizeof(U)*(quality_.capacity()+lbd_marks_.capacity())+
             (heap_ready_?2*sizeof(int)*score_.size():0);
         stats_.clause_descriptors=off_.size()-1;stats_.live_clauses=stats_.clause_descriptors;
-        stats_.solve_seconds=std::chrono::duration<double>(Clock::now()-start_).count();
+        const auto end=Clock::now();
+        if(cfg_.profile_core){
+            const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(end-phase_start_).count();
+            stats_.profile_ns[static_cast<std::size_t>(phase_)]+=static_cast<std::uint64_t>(std::max<std::int64_t>(0,elapsed));
+        }
+        stats_.solve_seconds=std::chrono::duration<double>(end-start_).count();
         out.stats=stats_;return out;
     }
 public:
@@ -473,6 +519,7 @@ public:
         const auto parse_start=Clock::now();
         const bool parsed=parse(input);
         stats_.compact_parse_ns=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-parse_start).count());
+        switch_phase(ProfilePhase::Other);
         if(!parsed)return finish(SolveResult::Unknown);
         if(root_bad_)return finish(SolveResult::Unsat);
         int conflict=propagate();

@@ -1,0 +1,39 @@
+name: Omega A1 focused diagnostic
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'src/compact_solver.cpp'
+      - 'src/main.cpp'
+      - 'tools/omega_a1_check.py'
+      - '.github/workflows/omega-a1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/omega_a1_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output omega-a1.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-a1-diagnostic
+          path: omega-a1.json
+          if-no-files-found: warn
+  windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release --target satsolv -j2

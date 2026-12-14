@@ -516,9 +516,7 @@ int main(int argc, char** argv) {
         }else if(modern_options){
             std::cerr<<"c modern CDCL features skipped: memory-admitted Compact route\n";
         }
-        // Profiling is diagnostic only. The packed lane currently has no
-        // exclusive phase instrumentation; its route and counters remain valid.
-        if(compact&&config.profile_core&&!hybrid)throw std::invalid_argument("compact phase profiling is unavailable");
+        // Profiling is diagnostic only and available in both native lanes.
         double parse_seconds=preparation_seconds;
         satsolv::SolveOutput result=[&](){
             if(compact){

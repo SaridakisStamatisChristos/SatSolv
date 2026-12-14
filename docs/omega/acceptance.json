@@ -1,0 +1,371 @@
+{
+  "schema": 1,
+  "base_commit": "fe3b3f2bc570c97c47a649a9da055054f3d5f14c",
+  "qualified_default": "Hybrid",
+  "qualification_run": 49405359917,
+  "qualification_artifact": 16814923875,
+  "protected_final_execution": false,
+  "promotion_authorized": false,
+  "gates": [
+    {
+      "id": "A1",
+      "name": "Comprehensive performance attribution",
+      "state": "PARTIAL",
+      "evidence": [
+        "src/compact_solver.cpp",
+        "tools/omega_a1_check.py",
+        ".github/workflows/omega-a1.yml"
+      ],
+      "obligations": [
+        "Observe focused CI",
+        "Profile representative training families under matched CPU budget",
+        "Separate general local-search and preprocessing attribution",
+        "Collect allocator and hardware-cache counters or report unavailable",
+        "Quantify instrumentation overhead"
+      ]
+    },
+    {
+      "id": "A2",
+      "name": "Cache-oriented propagation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "A3",
+      "name": "Conflict analysis optimization",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "A4",
+      "name": "Incremental chronological propagation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "A5",
+      "name": "Kernel qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "B1",
+      "name": "Unified strategy interface",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "B2",
+      "name": "Advanced branching policies",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "B3",
+      "name": "Online adaptive strategy controller",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "B4",
+      "name": "Coordinated adaptation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "B5",
+      "name": "Strategy qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "C1",
+      "name": "Structural graphs",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "C2",
+      "name": "Native symmetry detection",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "C3",
+      "name": "Certified symmetry breaking",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "C4",
+      "name": "Iterative symmetry simplification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "C5",
+      "name": "Symmetry qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "D1",
+      "name": "Advanced XOR extraction",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "D2",
+      "name": "Hybrid GF(2) matrix engine",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "D3",
+      "name": "Incremental algebraic propagation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "D4",
+      "name": "Backtrackable algebraic reasoning",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "D5",
+      "name": "Algebraic qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "E1",
+      "name": "Constraint recovery",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "E2",
+      "name": "Cardinality propagation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "E3",
+      "name": "Pseudo-Boolean reasoning",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "E4",
+      "name": "Specialized propagators",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "E5",
+      "name": "Constraint qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "F1",
+      "name": "Persistent local search",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "F2",
+      "name": "Advanced neighborhoods",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "F3",
+      "name": "CDCL/SLS communication",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "F4",
+      "name": "Adaptive allocation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "F5",
+      "name": "SAT-search qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "G1",
+      "name": "Bounded variable addition",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "G2",
+      "name": "Circuit extraction and sweeping",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "G3",
+      "name": "Learned-clause factoring",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "G4",
+      "name": "Adaptive compression",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "G5",
+      "name": "Extended-resolution qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "H1",
+      "name": "Structural graph analysis",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "H2",
+      "name": "Independent components",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "H3",
+      "name": "Separator-conditioned reasoning",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "H4",
+      "name": "Exact component cache",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "H5",
+      "name": "Decomposition qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "I1",
+      "name": "Native workers",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "I2",
+      "name": "Selective clause sharing",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "I3",
+      "name": "Shared structural intelligence",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "I4",
+      "name": "Proof-aware cooperation",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "I5",
+      "name": "Parallel qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "J1",
+      "name": "Experiment infrastructure",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "J2",
+      "name": "Evolutionary heuristics",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "J3",
+      "name": "Candidate selection",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "J4",
+      "name": "Generalization protection",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    },
+    {
+      "id": "J5",
+      "name": "Final Omega qualification",
+      "state": "OPEN",
+      "evidence": [],
+      "obligations": []
+    }
+  ]
+}
