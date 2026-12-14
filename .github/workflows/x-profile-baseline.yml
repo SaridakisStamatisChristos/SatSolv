@@ -1,12 +1,5 @@
 name: SatSolv-X qualified baseline deadline and phase audit
 on:
-  push:
-    branches: ['research/satsolv-x-qualification']
-    paths:
-      - 'tools/x2026_hybrid_m4.py'
-      - 'tools/x2026_hybrid_m4_test.py'
-      - 'tools/x_profile_baseline.py'
-      - '.github/workflows/x-profile-baseline.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -117,9 +117,10 @@ def prepare_official(a,root,out):
         if r['status']=='SMOKE_VERIFIED':entries[e['directory']]=e
     return entries
 
-def observation(a,name,entries,root,item,cnf,work,*,profile=False,diagnostic=False):
+def observation(a,name,entries,root,item,cnf,work,*,profile=False,diagnostic=False,extra_native_flags=()):
     # Diagnostics deliberately reserve finalization time; competitive limits unchanged.
     require(not (profile or diagnostic) or name=='hybrid','profiling only supported for Hybrid diagnostics')
+    require(not extra_native_flags or name=='hybrid','extra native flags require Hybrid')
     solver_seconds=8 if profile or diagnostic else SEC
     outer_seconds=20 if profile or diagnostic else SEC
     native=name in NATIVE;proof=work/'proof.out';statsfile=work/'stats.json';log=work/'stdout.txt'
@@ -127,7 +128,7 @@ def observation(a,name,entries,root,item,cnf,work,*,profile=False,diagnostic=Fal
     if native:
         flags=(SPEC['native_flags']+(SPEC['scheduler_extra'] if name=='scheduler' else []) if name in ('x','scheduler') else
                ['--experimental-x-'+name] if name in ('compact','hybrid') else [])
-        flags=flags+['--x-proof-byte-cap',str(CAP)]+(['--profile-core'] if profile else [])
+        flags=flags+['--x-proof-byte-cap',str(CAP)]+(['--profile-core'] if profile else [])+list(extra_native_flags)
         cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(solver_seconds),'--seed','1',*flags];cwd=work;decl='drat'
     else:
         if name not in entries:return {'name':name,'result':'ERROR','verified':False,'eligible':False,'issue_kind':'comparator_preflight_failed','issue':'official build/smoke not qualified'}

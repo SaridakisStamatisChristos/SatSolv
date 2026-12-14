@@ -65,6 +65,8 @@ void usage(std::ostream& os) {
           "  --experimental-watched-vivify enable bounded watched vivification\n"
           "  --experimental-eliminate enable clause-non-growing bounded resolution\n"
           "  --experimental-dynamic-lbd update learnt quality on reuse\n"
+          "  --experimental-modern-reduction <linear|sqrt|linear3000> tiered CDCL policy\n"
+          "  --modern-reduction-pressure 75% local deletion at tracked database pressure\n"
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
           "  --experimental-target-phases guide decisions by promising trails\n"
@@ -215,6 +217,13 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"modern_schedule\": " << s.modern_schedule << ",\n"
+        << "  \"modern_next_reduce\": " << s.modern_next_reduce << ",\n"
+        << "  \"modern_demotions\": " << s.modern_demotions << ",\n"
+        << "  \"modern_promotions\": " << s.modern_promotions << ",\n"
+        << "  \"modern_pressure_reductions\": " << s.modern_pressure_reductions << ",\n"
+        << "  \"modern_peak_db_bytes\": " << s.modern_peak_db_bytes << ",\n"
+        << "  \"modern_peak_learnt\": " << s.modern_peak_learnt << ",\n"
         << "  \"x_mode_switches\": " << s.x_mode_switches << ",\n"
         << "  \"x_stable_conflicts\": " << s.x_stable_conflicts << ",\n"
         << "  \"x_feedback\": " << s.x_feedback << ",\n"
@@ -325,6 +334,17 @@ int main(int argc, char** argv) {
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
             if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
+            if(arg=="--experimental-modern-reduction"){
+                if(++i>=argc)throw std::invalid_argument("missing reduction schedule");
+                const std::string mode=argv[i];
+                using R=satsolv::ReductionSchedule;
+                if(mode=="linear")config.modern_reduction=R::Linear2000;
+                else if(mode=="sqrt")config.modern_reduction=R::SquareRoot;
+                else if(mode=="linear3000")config.modern_reduction=R::Linear3000;
+                else throw std::invalid_argument("invalid reduction schedule");
+                continue;
+            }
+            if(arg=="--modern-reduction-pressure"){config.modern_pressure=true;continue;}
             if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap" && arg!="--profile-core") compact_incompatible=true;
             if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
@@ -417,6 +437,8 @@ int main(int argc, char** argv) {
 
         if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
+        if(compact&&(config.modern_reduction!=satsolv::ReductionSchedule::Legacy||config.modern_pressure))throw std::invalid_argument("modern reduction is unavailable in standalone Compact");
+        if(config.modern_pressure&&config.modern_reduction==satsolv::ReductionSchedule::Legacy)throw std::invalid_argument("pressure requires modern reduction");
         if((compact||hybrid)&&(!config.compact_gc_clauses||config.compact_gc_clauses>2000000))throw std::invalid_argument("invalid compact GC interval");
         std::uint64_t estimate=0;
         if(hybrid){
