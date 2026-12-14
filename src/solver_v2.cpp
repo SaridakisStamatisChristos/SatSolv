@@ -22,12 +22,6 @@ std::uint64_t seed_hash(std::uint64_t x) noexcept {
 
 
 Solver::Solver(SolverConfig config) : config_(config) {
-    if(config_.modern_reduction!=ReductionSchedule::Legacy){
-        if(config_.rank_lbd||config_.fixed_lbd_tier||config_.x_retention||config_.recent_use)
-            throw std::invalid_argument("modern reduction excludes other retention policies");
-        config_.dynamic_lbd=true;
-    }else if(config_.modern_pressure)throw std::invalid_argument("pressure policy requires modern reduction");
-    if(config_.modern_pressure&&!config_.modern_pressure_bytes)throw std::invalid_argument("invalid pressure threshold");
     if (!std::isfinite(config_.search_warmup_seconds) || config_.search_warmup_seconds < 0.0)
         throw std::invalid_argument("invalid search warmup time");
     if (config_.rank_lbd && config_.dynamic_lbd)
@@ -94,12 +88,6 @@ void Solver::profile_switch(ProfilePhase phase) noexcept {
 void Solver::reset(int variables) {
     nvars_ = variables;
     stats_ = {};
-    next_reduce_=static_cast<std::uint64_t>(config_.reduce_interval);
-    if(config_.modern_reduction!=ReductionSchedule::Legacy){
-        next_reduce_=reduction_interval(config_.modern_reduction,0);
-        stats_.modern_schedule=static_cast<std::uint64_t>(config_.modern_reduction);
-        stats_.modern_next_reduce=next_reduce_;
-    }
     x_search_ = {};
     profile_phase_ = ProfilePhase::Setup;
     if (config_.profile_core) profile_last_ = std::chrono::steady_clock::now();
@@ -203,20 +191,12 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
     clause.scan_cursor = 2;
     clause.learnt = learnt;
     clause.birth_lbd = lbd;
-    if(learnt&&config_.modern_reduction!=ReductionSchedule::Legacy){
-        clause.retention_tier=static_cast<std::uint8_t>(lbd<=2?0:lbd<=6?1:2);
-        clause.used=clause.retention_tier==1; // initial grace interval
-    }
     // First-UIP learning has one unique current level, occupied by its UIP.
     // Rank policy counts antecedent levels, excluding that implied variable.
     clause.lbd = learnt && config_.rank_lbd && search_active_ ? std::max(1, lbd - 1) : lbd;
     literal_arena_.insert(literal_arena_.end(), source->begin(), source->end());
     clauses_.push_back(clause);
-    if (learnt) {
-        learnt_ids_.push_back(cid);
-        if(config_.modern_reduction!=ReductionSchedule::Legacy)
-            stats_.modern_peak_learnt=std::max(stats_.modern_peak_learnt,static_cast<std::uint64_t>(learnt_ids_.size()));
-    }
+    if (learnt) learnt_ids_.push_back(cid);
 
     Clause& stored = clauses_.back();
     if (stored.size == 0) {
@@ -794,7 +774,6 @@ int Solver::compute_antecedent_lbd(const Clause& clause, int implied_variable) {
 }
 
 bool Solver::protected_clause(const Clause& clause) const noexcept {
-    if(config_.modern_reduction!=ReductionSchedule::Legacy)return clause.size<=2||clause.retention_tier==0;
     const int tier_score = config_.rank_lbd || config_.fixed_lbd_tier ? clause.birth_lbd : clause.lbd;
     return clause.size <= 2 || tier_score <= 2;
 }
@@ -1062,10 +1041,8 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
         if (c.deleted) throw std::logic_error("conflict analysis reached deleted clause");
         if (c.learnt) c.activity += clause_inc_;
         if constexpr(Extras){
-        const bool modern=config_.modern_reduction!=ReductionSchedule::Legacy;
-        if (c.learnt && ((config_.recent_use && search_active_) || (modern && c.retention_tier==1))) c.used = true;
-        // Unlike legacy dynamic LBD, the modern policy is active from the first conflict.
-        if (config_.dynamic_lbd && (search_active_||modern) && c.learnt && c.lbd > 2) {
+        if (config_.recent_use && search_active_ && c.learnt) c.used = true;
+        if (config_.dynamic_lbd && search_active_ && c.learnt && c.lbd > 2) {
             ++level_epoch_;
             if (level_epoch_ == 0) { std::fill(level_marks_.begin(), level_marks_.end(), 0); level_epoch_ = 1; }
             int distinct = 0;
@@ -1074,12 +1051,10 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
                 if (level == 0 || level_marks_[level] == level_epoch_) continue;
                 level_marks_[level] = level_epoch_; ++distinct;
             }
-            if(modern)distinct=std::max(1,distinct);
             ++stats_.reuse_score_histogram[static_cast<std::size_t>(std::min(15, distinct))];
             if (distinct < c.lbd) {
                 if (distinct <= 2) ++stats_.lbd_tier_crossings;
                 c.lbd = distinct; ++stats_.lbd_improvements;
-                if(modern)modern_promote(c);
             }
         } else if (config_.rank_lbd && search_active_ && c.learnt && p != 0 && c.lbd > 1) {
             // A conflicting clause has no singled-out implied variable. Update
@@ -1179,60 +1154,9 @@ void Solver::compact_clause_arena() {
     dead_literals_ = 0; dead_descriptors_ = 0; ++stats_.descriptor_compactions;
 }
 
-std::uint64_t Solver::reduction_interval(ReductionSchedule schedule,std::uint64_t cleanups) noexcept {
-    const auto limit=std::numeric_limits<std::uint64_t>::max();
-    if(schedule==ReductionSchedule::SquareRoot)
-        return static_cast<std::uint64_t>(1000.0L*std::sqrt(static_cast<long double>(cleanups)+1.0L));
-    const std::uint64_t base=schedule==ReductionSchedule::Linear3000?3000U:2000U;
-    return cleanups>(limit-base)/300?limit:base+300*cleanups;
-}
-
-void Solver::advance_reduction() {
-    reduce_database(); // increments the completed collection count
-    const auto gap=reduction_interval(config_.modern_reduction,stats_.reductions);
-    const auto limit=std::numeric_limits<std::uint64_t>::max();
-    next_reduce_=gap>limit-stats_.conflicts?limit:stats_.conflicts+gap;
-    stats_.modern_next_reduce=next_reduce_;
-}
-
-void Solver::modern_promote(Clause& c) noexcept {
-    const auto target=static_cast<std::uint8_t>(c.lbd<=2?0:c.lbd<=6?1:2);
-    if(target<c.retention_tier){
-        c.retention_tier=target;++stats_.modern_promotions;
-        if(target==1)c.used=true;
-    }
-}
-
-std::uint64_t Solver::reduction_storage_bytes() const noexcept {
-    // Portable allocation proxy, not process RSS or a hard memory guarantee.
-    // Includes capacities (including stale watches) of the clause database.
-    std::uint64_t total=0;
-    const auto limit=std::numeric_limits<std::uint64_t>::max();
-    const auto add=[&](std::size_t n,std::size_t width){
-        if(n>(limit-total)/width)total=limit;
-        else total+=static_cast<std::uint64_t>(n)*static_cast<std::uint64_t>(width);
-    };
-    add(clauses_.capacity(),sizeof(Clause));
-    add(literal_arena_.capacity(),sizeof(int));
-    add(learnt_ids_.capacity(),sizeof(int));
-    add(watches_.capacity(),sizeof(std::vector<Watcher>));
-    add(binary_watches_.capacity(),sizeof(std::vector<BinaryWatcher>));
-    for(const auto& w:watches_)add(w.capacity(),sizeof(Watcher));
-    for(const auto& w:binary_watches_)add(w.capacity(),sizeof(BinaryWatcher));
-    return total;
-}
-
 void Solver::reduce_database() {
     ProfileScope profile(*this, ProfilePhase::Reduction);
     ++stats_.reductions;
-    const bool modern=config_.modern_reduction!=ReductionSchedule::Legacy;
-    bool pressure=false;
-    if(modern){
-        const auto bytes=reduction_storage_bytes();
-        stats_.modern_peak_db_bytes=std::max(stats_.modern_peak_db_bytes,bytes);
-        pressure=config_.modern_pressure&&bytes>=config_.modern_pressure_bytes;
-        if(pressure)++stats_.modern_pressure_reductions;
-    }
     std::vector<int> candidates;
     candidates.reserve(learnt_ids_.size());
     stats_.descriptor_scans += learnt_ids_.size();
@@ -1242,11 +1166,7 @@ void Solver::reduce_database() {
         const bool critical = protected_clause(c);
         if (critical) { ++protected_count; protected_literals += c.size; }
         if (c.size <= 2 || c.birth_lbd <= 2) ++birth_count;
-        bool used = config_.recent_use && search_active_ && c.used;
-        if(modern&&c.retention_tier==1){
-            used=c.used;
-            if(!used&&!critical){c.retention_tier=2;++stats_.modern_demotions;}
-        }
+        const bool used = config_.recent_use && search_active_ && c.used;
         c.used = false;
         if (critical || clause_locked(cid)) continue;
         if (used) { ++stats_.recent_use_kept; continue; }
@@ -1256,10 +1176,9 @@ void Solver::reduce_database() {
     stats_.peak_protected_literals = std::max(stats_.peak_protected_literals, protected_literals);
     stats_.peak_birth_protected_clauses = std::max(stats_.peak_birth_protected_clauses, birth_count);
     if(config_.x_retention) ++stats_.x_utility_reductions;
-    const auto worse = [this,modern](int a, int b) {
+    const auto worse = [this](int a, int b) {
         const Clause& ca = clauses_[static_cast<std::size_t>(a)];
         const Clause& cb = clauses_[static_cast<std::size_t>(b)];
-        if(modern&&ca.activity!=cb.activity)return ca.activity<cb.activity;
         if(config_.x_retention){
             // Resolution participation per literal/LBD cost; still delete only
             // eligible unlocked clauses and retain the original proof path.
@@ -1272,8 +1191,7 @@ void Solver::reduce_database() {
         if (ca.size != cb.size) return ca.size > cb.size;
         return a < b;
     };
-    const auto n=candidates.size();
-    const auto count = pressure ? (n/4)*3+(n%4)*3/4 : n/2;
+    const auto count = candidates.size() / 2;
     if (config_.fast_core && count > 0) {
         const auto middle = candidates.begin() + static_cast<std::ptrdiff_t>(count);
         std::nth_element(candidates.begin(), middle, candidates.end(), worse);
@@ -1710,9 +1628,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         next_target_reset_ = target_window_ > limit - stats_.conflicts ? limit : stats_.conflicts + target_window_;
                     }
 
-                    if(config_.modern_reduction!=ReductionSchedule::Legacy){
-                        if(stats_.conflicts>=next_reduce_)advance_reduction();
-                    }else if (stats_.conflicts % static_cast<std::uint64_t>(config_.reduce_interval) == 0U) reduce_database();
+                    if (stats_.conflicts % static_cast<std::uint64_t>(config_.reduce_interval) == 0U) reduce_database();
                     if (config_.x_restarts ? x_search_.restart_due(conflicts_since_restart_,next_restart_) : conflicts_since_restart_ >= next_restart_) {
                         cancel_until(0);
                         ++stats_.restarts;

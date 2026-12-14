@@ -33,16 +33,11 @@ inline constexpr std::array<const char*, static_cast<std::size_t>(ProfilePhase::
     "branch", "insert", "proof", "inprocessing", "heuristics", "other", "finalization"
 };
 
-enum class ReductionSchedule : std::uint8_t { Legacy, Linear2000, SquareRoot, Linear3000 };
-
 struct SolverConfig {
     std::uint64_t seed = 1;
     double time_limit_seconds = 0.0;
     int restart_base = 100;
     int reduce_interval = 2000;
-    ReductionSchedule modern_reduction = ReductionSchedule::Legacy;
-    bool modern_pressure = false;
-    std::uint64_t modern_pressure_bytes = 1024ULL*1024*1024; // tracked database allocation proxy
     double var_decay = 0.95;
     double clause_decay = 1.0;
     bool binary_minimize = false;
@@ -151,8 +146,6 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
-    std::uint64_t modern_schedule=0, modern_next_reduce=0, modern_demotions=0, modern_promotions=0;
-    std::uint64_t modern_pressure_reductions=0, modern_peak_db_bytes=0, modern_peak_learnt=0;
     std::uint64_t x_mode_switches=0, x_stable_conflicts=0, x_feedback=0, x_feedback_variables=0, x_probe_backoffs=0, x_utility_reductions=0;
     std::uint64_t x_decision_triggers=0;
     std::uint64_t walk_search_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
@@ -224,7 +217,6 @@ private:
         bool learnt = false;
         bool deleted = false;
         bool used = false;
-        std::uint8_t retention_tier = 2; // 0 core, 1 middle, 2 local
     };
 
     struct Watcher {
@@ -311,7 +303,6 @@ private:
     std::uint64_t restart_index_ = 1;
     std::uint64_t conflicts_since_restart_ = 0;
     std::uint64_t next_restart_ = 100;
-    std::uint64_t next_reduce_ = 2000;
     int vivify_ignored_ = -1;
     std::uint64_t vivify_left_ = 0;
     std::uint64_t next_vivify_ = 2000;
@@ -355,10 +346,6 @@ private:
     void activate_search();
     void maybe_activate_search();
     void minimize_clause(std::vector<int>& clause);
-    static std::uint64_t reduction_interval(ReductionSchedule schedule, std::uint64_t cleanups) noexcept;
-    void advance_reduction();
-    void modern_promote(Clause& c) noexcept;
-    std::uint64_t reduction_storage_bytes() const noexcept;
     void reduce_database();
     bool clause_locked(int cid) const noexcept;
     void compact_clause_arena();

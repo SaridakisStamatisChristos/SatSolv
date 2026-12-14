@@ -1,33 +1,22 @@
-name: SatSolv-X modern CDCL schedule screening
+name: SatSolv-X exact conflict analysis gate
 on:
   push:
     branches: ['research/satsolv-x-qualification']
     paths:
       - 'include/satsolv/indexed_heap.hpp'
-      - 'src/main.cpp'
-      - 'tests/test_search.cpp'
       - 'include/satsolv/solver.hpp'
       - 'src/solver_v2.cpp'
-      - 'tools/x_modern_reduction_gate.py'
-      - 'tools/x2026_hybrid_m4.py'
+      - 'tools/x_native_exact_gate.py'
       - '.github/workflows/x-native-exact-gate.yml'
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  BASE: 0c5132e84f7727d60fce3035abbdc80aaf782bd0
+  BASE: 56cc7d1b72db977027dcfa5416e36f52dc48720d
 jobs:
-  windows-native:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S . -B build -A x64
-      - run: cmake --build build --config Release --target satsolv satsolv_search_tests -j2
-      - run: ctest --test-dir build -C Release -R "^search$" --output-on-failure
   trace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -42,17 +31,16 @@ jobs:
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
-      - run: python3 tools/x2026_hybrid_m4_test.py
-      - run: python3 tools/x_modern_reduction_gate.py trace --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output trace.json
+      - run: python3 tools/x_native_exact_gate.py trace --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output trace.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: exact-trace
           path: trace.json
   retention:
-    needs: [trace,windows-native]
+    needs: trace
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -73,18 +61,18 @@ jobs:
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
-      - run: python3 tools/x_modern_reduction_gate.py prepare --shard "$SHARD" --manifest shard.json
+      - run: python3 tools/x_native_exact_gate.py prepare --shard "$SHARD" --manifest shard.json
       - run: python3 tools/fetch_benchmarks.py --manifest shard.json --dest benchmarks/cache
-      - run: python3 tools/x_modern_reduction_gate.py run --suite retention --shard "$SHARD" --cache benchmarks/cache --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
+      - run: python3 tools/x_native_exact_gate.py run --suite retention --shard "$SHARD" --cache benchmarks/cache --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: retention-${{ matrix.shard }}
           path: result/
   pilot:
-    needs: [trace,windows-native]
+    needs: trace
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -105,7 +93,7 @@ jobs:
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
-      - run: python3 tools/x_modern_reduction_gate.py run --suite pilot --case "$CASE" --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
+      - run: python3 tools/x_native_exact_gate.py run --suite pilot --case "$CASE" --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -113,7 +101,7 @@ jobs:
           path: result/
   aggregate:
     if: always() && !cancelled()
-    needs: [retention,pilot,trace,windows-native]
+    needs: [retention,pilot,trace]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -129,10 +117,10 @@ jobs:
         with:
           name: exact-trace
           path: evidence/exact-trace
-      - run: python3 tools/x_modern_reduction_gate.py aggregate --directory evidence --commit "$GITHUB_SHA" --output exact-summary.json
+      - run: python3 tools/x_native_exact_gate.py aggregate --directory evidence --commit "$GITHUB_SHA" --output exact-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: modern-reduction-summary
+          name: exact-native-summary
           path: exact-summary.json
           if-no-files-found: warn

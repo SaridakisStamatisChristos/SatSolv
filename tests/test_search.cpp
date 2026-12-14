@@ -129,58 +129,6 @@ struct SolverSearchTestAccess {
         assert(!solver.clauses_[1].deleted && !solver.clauses_[2].deleted);
     }
 
-    static void modern_reduction_policy(){
-        using R=ReductionSchedule;
-        using U=std::uint64_t;
-        assert(Solver::reduction_interval(R::Linear2000,0)==2000);
-        assert(Solver::reduction_interval(R::Linear2000,190)==59000);
-        assert(Solver::reduction_interval(R::Linear3000,10)==6000);
-        assert(Solver::reduction_interval(R::SquareRoot,0)==1000);
-        assert(Solver::reduction_interval(R::SquareRoot,3)==2000);
-        assert(Solver::reduction_interval(R::SquareRoot,399)==20000);
-        assert(Solver::reduction_interval(R::Linear2000,std::numeric_limits<U>::max())==std::numeric_limits<U>::max());
-        for(bool pressure:{false,true}){
-            SolverConfig cfg;cfg.modern_reduction=R::Linear2000;cfg.modern_pressure=pressure;
-            cfg.modern_pressure_bytes=1;cfg.fast_core=true;cfg.search_warmup=1000000;
-            Solver solver(cfg);solver.reset(32);
-            assert(solver.config_.dynamic_lbd&&!solver.search_active_);
-            assert(solver.next_reduce_==2000&&solver.stats_.modern_schedule==1);
-            const int core=solver.add_clause({1,2,3},true,2);
-            const int mid=solver.add_clause({1,2,4},true,5);
-            const int stale=solver.add_clause({1,2,5},true,4);
-            const int locked=solver.add_clause({1,2,6},true,9);
-            const int binary=solver.add_clause({1,7},true,9);
-            solver.clauses_[static_cast<std::size_t>(locked)].reason_refs=1;
-            // Keep stale eligible but ranked above the eight local candidates.
-            solver.clauses_[static_cast<std::size_t>(stale)].activity=100;
-            solver.clauses_[static_cast<std::size_t>(stale)].used=false;
-            for(int i=8;i<15;++i){
-                const int id=solver.add_clause({1,2,i},true,8);
-                solver.clauses_[static_cast<std::size_t>(id)].activity=static_cast<double>(i);
-            }
-            solver.stats_.conflicts=2000;solver.advance_reduction();
-            assert(solver.next_reduce_==4300&&solver.stats_.modern_next_reduce==4300);
-            assert(solver.stats_.reductions==1&&solver.stats_.modern_demotions==1);
-            assert(solver.stats_.deleted_learnt_clauses==(pressure?6U:4U));
-            assert(solver.stats_.modern_pressure_reductions==static_cast<U>(pressure));
-            assert(solver.stats_.modern_peak_db_bytes>0&&solver.stats_.modern_peak_learnt==12);
-            assert(!solver.clauses_[static_cast<std::size_t>(core)].deleted);
-            assert(!solver.clauses_[static_cast<std::size_t>(mid)].deleted);
-            assert(!solver.clauses_[static_cast<std::size_t>(locked)].deleted);
-            assert(!solver.clauses_[static_cast<std::size_t>(binary)].deleted);
-            auto& c=solver.clauses_[static_cast<std::size_t>(stale)];
-            assert(!c.deleted&&c.retention_tier==2&&!c.used);
-            c.lbd=3;solver.modern_promote(c);
-            assert(c.retention_tier==1&&c.used);
-            c.lbd=2;solver.modern_promote(c);
-            assert(c.retention_tier==0&&solver.protected_clause(c)&&solver.stats_.modern_promotions==2);
-            solver.stats_.conflicts=std::numeric_limits<U>::max()-1;
-            solver.advance_reduction();assert(solver.next_reduce_==std::numeric_limits<U>::max());
-            solver.reset(32);
-            assert(solver.next_reduce_==2000&&solver.stats_.modern_promotions==0);
-        }
-    }
-
     static void targets_and_reason_budget() {
         SolverConfig config; config.target_phases = true; config.reason_bump = true;
         Solver solver(config); solver.reset(5);
@@ -620,7 +568,6 @@ int main() {
     assert(rup({{-2,3},{-3,4},{1,2,4,5,6},{1,2,4,5,-6}},witness,12));
     satsolv::SolverSearchTestAccess::scores_and_tiers();
     satsolv::SolverSearchTestAccess::recent_use_and_locks();
-    satsolv::SolverSearchTestAccess::modern_reduction_policy();
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
     satsolv::SolverSearchTestAccess::deep_minimization();
