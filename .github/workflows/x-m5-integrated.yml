@@ -1,10 +1,5 @@
 name: SatSolv-X M5.3 integrated native retention
 on:
-  push:
-    branches: ['research/satsolv-x-qualification']
-    paths:
-      - 'tools/x_m5_integrated.py'
-      - '.github/workflows/x-m5-integrated.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +25,7 @@ jobs:
           python3 -m py_compile tools/x_m5_integrated.py
       - run: python3 tools/x_m5_integrated.py prepare --shard "$SHARD" --manifest shard.json
       - run: python3 tools/fetch_benchmarks.py --manifest shard.json --dest benchmarks/cache
-      - run: python3 tools/x_m5_integrated.py run --suite retention --shard "$SHARD" --cache benchmarks/cache --commit "$GITHUB_SHA" --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
+      - run: python3 tools/x_m5_integrated.py run --suite retention --shard "$SHARD" --cache benchmarks/cache --native-root . --commit "$GITHUB_SHA" --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,7 +50,7 @@ jobs:
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
           cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
           python3 -m py_compile tools/x_m5_integrated.py
-      - run: python3 tools/x_m5_integrated.py run --suite pilot --case "$CASE" --commit "$GITHUB_SHA" --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
+      - run: python3 tools/x_m5_integrated.py run --suite pilot --case "$CASE" --native-root . --commit "$GITHUB_SHA" --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
       - uses: actions/upload-artifact@v4
         if: always()
         with:

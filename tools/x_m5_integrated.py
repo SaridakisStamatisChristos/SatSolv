@@ -12,6 +12,7 @@ from x_m5_full_budget import route
 
 FLAGS={'control':['--experimental-x-hybrid'],'candidate':['--experimental-x-hybrid','--experimental-x-hybrid-combined']}
 SEEDS=(1,2,3)
+ORIGINAL='7a1a38504009ae552dcac16c573757abb1dceede'
 def historical():
     return contract(SimpleNamespace(manifest=ROOT/'competition_manifest.json',baseline=ROOT.parent/'evidence/core-v19-baseline.json',x_baseline=ROOT.parent/'evidence/core-x-baseline.json'))
 def pilot():
@@ -22,6 +23,8 @@ def prepare(a):
     a.manifest.write_text(json.dumps({'count':len(items),'instances':items}))
 
 def paired(a,item,cnf,seed,index,workroot):
+    cnf=cnf.resolve(strict=True)
+    require(cnf.is_file(),'CNF must be a regular file before changing subprocess cwd')
     expected=item['expected'].lower()
     require(expected in ('sat','unsat','unknown'),'expected truth metadata')
     order=list(FLAGS)
@@ -43,7 +46,8 @@ def paired(a,item,cnf,seed,index,workroot):
 def run(a):
     require(git_commit(Path.cwd())==a.commit,'harness pin')
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
-    doc=dict(commit=a.commit,binary_sha256=digest(a.binary),checkers={'drat':digest(a.drat_trim),'lrat':digest(a.lrat_check)},
+    require(git_commit(a.native_root)==ORIGINAL,'frozen integrated solver source')
+    doc=dict(commit=a.commit,native_commit=ORIGINAL,binary_sha256=digest(a.binary),checkers={'drat':digest(a.drat_trim),'lrat':digest(a.lrat_check)},
              environment=dict(cpu=Path('/proc/cpuinfo').read_text().split('model name',1)[-1].splitlines()[0],platform=platform.platform(),solver_seconds=SEC,checker_seconds=CHECK,memory_gib_per_process=4,file_cap=CAP),rows=[],final_data_accessed=False)
     save(out/'results.json',doc)
     with tempfile.TemporaryDirectory() as td:
@@ -51,7 +55,7 @@ def run(a):
         if a.suite=='retention':
             items,_,_=historical();items=items[a.shard::6]
             for i,item in enumerate(items):
-                cnf=a.cache/item['path'];require(digest(cnf)==item['sha256'],'historical CNF digest')
+                cnf=(a.cache/item['path']).resolve(strict=True);require(digest(cnf)==item['sha256'],'historical CNF digest')
                 row=paired(a,item,cnf,1,i+a.shard,root);row['resolved_sha256']=digest(cnf)
                 doc['rows'].append(row);save(out/'results.json',doc)
         else:
@@ -98,7 +102,9 @@ def aggregate(a):
     for kind,keys in [('retention',[str(i) for i in range(6)]),('pilot',[x['gbd_hash'] for x in pitems])]:
         for key in keys:
             d=json.loads((a.directory/(kind+'-'+key)/'results.json').read_text());all_docs.append(d)
-            require(d['commit']==a.commit and not d['final_data_accessed'],'source pin')
+            expected_commit=ORIGINAL if kind=='pilot' else a.commit
+            require(d['commit']==expected_commit and not d['final_data_accessed'],'source pin')
+            if kind=='retention':require(d['native_commit']==ORIGINAL,'frozen source pin')
             env=d['environment'];require((env['solver_seconds'],env['checker_seconds'],env['memory_gib_per_process'],env['file_cap'])==(SEC,CHECK,4,CAP),'resource pin')
             expected=[(x,1) for x in items[int(key)::6]] if kind=='retention' else [(next(x for x in pitems if x['gbd_hash']==key),s) for s in SEEDS]
             require([(p['identity'],p['seed']) for p in d['rows']]==expected,'exact pair coverage')
@@ -110,7 +116,7 @@ def aggregate(a):
                     require(all(p['resolved'][k]==v for k,v in pin.items()) and p['route']==route(p['resolved']),'pilot pin')
             suites[kind]+=d['rows']
     require(len(suites['retention'])==30 and len(suites['pilot'])==24,'full coverage')
-    result={'commit':a.commit,'retention':analyze(suites['retention'],required,'retention'),'pilot':analyze(suites['pilot'],set(),'pilot'),'observations':108,'promotion_authorized':False,'final_data_accessed':False,'general_sota_established':False}
+    result={'commit':a.commit,'native_commit':ORIGINAL,'reused_pilot_run':49253881892,'retention':analyze(suites['retention'],required,'retention'),'pilot':analyze(suites['pilot'],set(),'pilot'),'observations':108,'promotion_authorized':False,'final_data_accessed':False,'general_sota_established':False}
     result['passed']=result['retention']['passed'] and result['pilot']['passed']
     save(a.output,{**result,'raw':all_docs});print(json.dumps(result,indent=2),flush=True)
     require(result['passed'],'M5.3 retention/pilot gate failed; negative evidence preserved')
@@ -118,7 +124,7 @@ def aggregate(a):
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
     q=sub.add_parser('prepare');q.add_argument('--shard',type=int,choices=range(6),required=True);q.add_argument('--manifest',type=Path,required=True)
-    r=sub.add_parser('run');r.add_argument('--suite',choices=['retention','pilot'],required=True);r.add_argument('--shard',type=int,choices=range(6));r.add_argument('--case');r.add_argument('--cache',type=Path);r.add_argument('--commit',required=True)
+    r=sub.add_parser('run');r.add_argument('--suite',choices=['retention','pilot'],required=True);r.add_argument('--shard',type=int,choices=range(6));r.add_argument('--case');r.add_argument('--cache',type=lambda x:Path(x).resolve());r.add_argument('--native-root',type=Path,required=True);r.add_argument('--commit',required=True)
     for k in ('binary','drat-trim','lrat-check','output'):r.add_argument('--'+k,type=lambda x:Path(x).resolve(),required=True)
     g=sub.add_parser('aggregate');g.add_argument('--directory',type=Path,required=True);g.add_argument('--output',type=Path,required=True);g.add_argument('--commit',required=True)
     a=p.parse_args();{'prepare':prepare,'run':run,'aggregate':aggregate}[a.command](a)
