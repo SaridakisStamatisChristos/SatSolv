@@ -1,0 +1,125 @@
+name: SatSolv-X exact core optimization gate
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'include/satsolv/indexed_heap.hpp'
+      - 'src/solver_v2.cpp'
+      - 'tools/x_native_exact_gate.py'
+      - '.github/workflows/x-native-exact-gate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BASE: e492ca1cdcd922899a78bb86ccbf9d2cf7447036
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin "$BASE"
+          git worktree add --detach /tmp/control "$BASE"
+          test "$(git -C /tmp/control rev-parse HEAD)" = "$BASE"
+          cmake -S /tmp/control -B /tmp/control/build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build /tmp/control/build --target satsolv -j2
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+      - run: python3 tools/x_native_exact_gate.py trace --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output trace.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-trace
+          path: trace.json
+  retention:
+    needs: trace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin "$BASE"
+          git worktree add --detach /tmp/control "$BASE"
+          test "$(git -C /tmp/control rev-parse HEAD)" = "$BASE"
+          cmake -S /tmp/control -B /tmp/control/build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build /tmp/control/build --target satsolv -j2
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+      - run: python3 tools/x_native_exact_gate.py prepare --shard "$SHARD" --manifest shard.json
+      - run: python3 tools/fetch_benchmarks.py --manifest shard.json --dest benchmarks/cache
+      - run: python3 tools/x_native_exact_gate.py run --suite retention --shard "$SHARD" --cache benchmarks/cache --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retention-${{ matrix.shard }}
+          path: result/
+  pilot:
+    needs: trace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ['043c91001968a1fbd1ef419540fcb396', '01d6fa8efd18ebfecd06af408958477b', 'fe776dd02d74e0d68a3e3fc3f9d934de', 'bf8c8761003704e761ce36db6665f741', '80bb5209e88def5643bf5593320b104f', 'f554b55356a5e0ed39dbf8c1030ebce0', 'de3440b67769e7af00e58ec9cce9847b', 'a60a138325ac9c88ab293ec0c801a95c']
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch origin "$BASE"
+          git worktree add --detach /tmp/control "$BASE"
+          test "$(git -C /tmp/control rev-parse HEAD)" = "$BASE"
+          cmake -S /tmp/control -B /tmp/control/build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build /tmp/control/build --target satsolv -j2
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+      - run: python3 tools/x_native_exact_gate.py run --suite pilot --case "$CASE" --commit "$GITHUB_SHA" --control /tmp/control/build/satsolv --candidate build/satsolv --control-root /tmp/control --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-${{ matrix.case }}
+          path: result/
+  aggregate:
+    if: always() && !cancelled()
+    needs: [retention,pilot,trace]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: retention-*
+          path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pilot-*
+          path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-trace
+          path: evidence/exact-trace
+      - run: python3 tools/x_native_exact_gate.py aggregate --directory evidence --commit "$GITHUB_SHA" --output exact-summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-native-summary
+          path: exact-summary.json
+          if-no-files-found: warn

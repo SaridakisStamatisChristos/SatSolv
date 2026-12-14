@@ -154,7 +154,7 @@ void Solver::reset(int variables) {
     probing_ = false; probe_left_ = 0; next_probe_ = config_.probe_start;
     for (int v = 1; v <= variables; ++v) {
         if (config_.seed != 1) saved_phase_[static_cast<std::size_t>(v)] = static_cast<std::int8_t>(seed_hash(heap_rank_[static_cast<std::size_t>(v)]) & 1ULL);
-        order_heap_.update(v, config_.fast_core);
+        order_heap_.ensure(v);
     }
 }
 
@@ -423,7 +423,7 @@ int Solver::probe_database(std::uint64_t budget) {
         if (assigns_[static_cast<std::size_t>(v)] < 0 && decision_enabled_[static_cast<std::size_t>(v)] != 0)
             candidates.push_back(v);
     }
-    for (int v : candidates) order_heap_.update(v, config_.fast_core);
+    for (int v : candidates) order_heap_.ensure(v);
     probe_left_ = budget;
     std::vector<int> consequences;
     for (int v : candidates) {
@@ -507,7 +507,7 @@ int Solver::split_probe_database(std::uint64_t budget) {
         if(assigns_[static_cast<std::size_t>(v)]<0&&decision_enabled_[static_cast<std::size_t>(v)])
             candidates.push_back(v);
     }
-    for(int v:candidates)order_heap_.update(v,config_.fast_core);
+    for(int v:candidates)order_heap_.ensure(v);
     const auto root_phases=saved_phase_;
     std::vector<std::int8_t> positive(static_cast<std::size_t>(nvars_)+1,-1);
     std::vector<int> marked, common;
@@ -691,7 +691,7 @@ void Solver::cancel_until(int level) {
         }
         levels_[static_cast<std::size_t>(v)] = 0;
         reasons_[static_cast<std::size_t>(v)] = -1;
-        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);
+        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.ensure(v);
     }
     trail_.resize(target);
     if (config_.target_phases) target_shared_prefix_ = std::min(target_shared_prefix_, target);
@@ -803,8 +803,14 @@ void Solver::rescale_activities() {
 
 void Solver::bump_variable(int variable) {
     activity_[static_cast<std::size_t>(variable)] += var_inc_;
-    if (activity_[static_cast<std::size_t>(variable)] > 1e100) rescale_activities();
-    if (decision_enabled_[static_cast<std::size_t>(variable)] != 0) order_heap_.update(variable, config_.fast_core);
+    const bool rescaled = activity_[static_cast<std::size_t>(variable)] > 1e100;
+    if (rescaled) rescale_activities();
+    if (decision_enabled_[static_cast<std::size_t>(variable)] != 0) {
+        // Rescale rebuilds the whole heap; otherwise the positive activity
+        // increment can only improve this variable's unchanged-rank key.
+        if (rescaled) order_heap_.ensure(variable);
+        else order_heap_.increase(variable);
+    }
     if (config_.telemetry) {
         ++stats_.heap_updates;
         stats_.peak_heap_entries = std::max(stats_.peak_heap_entries, static_cast<std::uint64_t>(order_heap_.size()));
@@ -1454,7 +1460,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     if (!initial_activity.empty()) activity_.swap(initial_activity);
     order_heap_.reset(activity_, heap_rank_);
     for (int v = 1; v <= nvars_; ++v) {
-        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.update(v, config_.fast_core);
+        if (decision_enabled_[static_cast<std::size_t>(v)] != 0) order_heap_.ensure(v);
     }
 
     profile_switch(ProfilePhase::Other);

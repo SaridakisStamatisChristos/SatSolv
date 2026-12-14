@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <random>
+#include <set>
 
 #include <cassert>
 #include <iostream>
@@ -376,7 +377,64 @@ void parity_invariants(){
     const auto c=solver.solve(g);assert(c.stats.parity_proof_clauses==a.stats.parity_proof_clauses&&c.stats.parity_work==a.stats.parity_work);
 }
 }
+// Differential check against the general update API AND an independent
+// linear priority oracle. Exercise ties, absent keys, reset, score decreases
+// through the general API, monotone increases, and global rebuilds.
+static void specialized_heap_invariants() {
+    std::mt19937_64 g(0x48454150);
+    for (int n : {1,2,3,7,31,127}) {
+        for (int repeat=0;repeat<4;++repeat) {
+            std::vector<double> scores(static_cast<std::size_t>(n)+1,0.0);
+            std::vector<std::uint64_t> ranks(scores.size(),0);
+            satsolv::IndexedHeap reference, candidate;
+            reference.reset(scores,ranks); candidate.reset(scores,ranks);
+            std::set<int> active;
+            auto best=[&](){
+                int b=*active.begin();
+                for(int v:active){
+                    const auto i=static_cast<std::size_t>(v),j=static_cast<std::size_t>(b);
+                    if(scores[i]>scores[j]||(scores[i]==scores[j]&&
+                       (ranks[i]<ranks[j]||(ranks[i]==ranks[j]&&v<b))))b=v;
+                }
+                return b;
+            };
+            for(int step=0;step<5000;++step){
+                const int v=1+static_cast<int>(g()%static_cast<std::uint64_t>(n));
+                const auto i=static_cast<std::size_t>(v);
+                const auto op=g()%100;
+                const bool fast=(g()&1U)!=0;
+                if(op<25&&!active.empty()){
+                    const int b=best();assert(reference.pop()==b);assert(candidate.pop()==b);active.erase(b);
+                }else if(op<30){
+                    for(int x=1;x<=n;++x){
+                        scores[static_cast<std::size_t>(x)]=static_cast<double>(g()%8);
+                        ranks[static_cast<std::size_t>(x)]=g()%5;
+                    }
+                    reference.rebuild();candidate.rebuild();
+                }else if(op<55){
+                    reference.update(v,fast);candidate.ensure(v);active.insert(v);
+                }else if(op<90){
+                    scores[i]+=static_cast<double>(g()%16);
+                    reference.update(v,fast);candidate.increase(v);active.insert(v);
+                }else{
+                    scores[i]=static_cast<double>(g()%8);
+                    reference.update(v,fast);candidate.update(v,fast);active.insert(v);
+                }
+                assert(reference.size()==active.size()&&candidate.size()==active.size());
+            }
+            while(!active.empty()){
+                const int b=best();assert(reference.pop()==b);assert(candidate.pop()==b);active.erase(b);
+            }
+            assert(reference.empty()&&candidate.empty());
+            for(int v:{-1,n+1}){
+                bool rejected=false;try{candidate.ensure(v);}catch(const std::logic_error&){rejected=true;}assert(rejected);
+                rejected=false;try{candidate.increase(v);}catch(const std::logic_error&){rejected=true;}assert(rejected);
+            }
+        }
+    }
+}
 int main() {
+    specialized_heap_invariants();
     {
         satsolv::AdaptiveSearch x;
         assert(!x.stable()&&!x.restart_due(63,100));

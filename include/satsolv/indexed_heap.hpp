@@ -62,6 +62,25 @@ public:
             up(p); p = static_cast<std::size_t>(positions_[i]); down(p);
         }
     }
+    // The existing key is unchanged. An absent key is inserted at a leaf.
+    // Precondition: all existing keys satisfy the heap invariant.
+    void ensure(int v) {
+        const auto i = static_cast<std::size_t>(v);
+        if (i >= positions_.size()) throw std::logic_error("heap variable out of range");
+        if (positions_[i] >= 0) return;
+        positions_[i] = static_cast<int>(heap_.size()); heap_.push_back(v);
+        up(heap_.size()-1);
+    }
+    // Only v's score increased (or stayed equal); ranks unchanged.
+    // An increased key cannot violate the ordering with its children.
+    void increase(int v) {
+        const auto i = static_cast<std::size_t>(v);
+        if (i >= positions_.size()) throw std::logic_error("heap variable out of range");
+        if (positions_[i] < 0) {
+            positions_[i] = static_cast<int>(heap_.size()); heap_.push_back(v);
+        }
+        up(static_cast<std::size_t>(positions_[i]));
+    }
     int pop() {
         if (heap_.empty()) throw std::logic_error("empty branch heap");
         const int v = heap_.front(); positions_[static_cast<std::size_t>(v)] = -1;
