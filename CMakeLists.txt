@@ -53,6 +53,15 @@ else()
   endif()
 endif()
 
+add_library(ipasir SHARED src/ipasir.cpp)
+target_link_libraries(ipasir PRIVATE satsolv_core)
+target_include_directories(ipasir PUBLIC include)
+set_target_properties(ipasir PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+if(NOT MSVC AND SATSOLV_ENABLE_SANITIZERS)
+  target_compile_options(ipasir PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(ipasir PRIVATE -fsanitize=address,undefined)
+endif()
+
 add_executable(satsolv src/main.cpp)
 target_link_libraries(satsolv PRIVATE satsolv_core)
 add_executable(satsolv_parity_lrat src/parity_lrat_main.cpp)
@@ -164,5 +173,6 @@ if(BUILD_TESTING)
   add_test(NAME local_walk COMMAND satsolv_local_walk_tests)
 endif()
 
-install(TARGETS satsolv RUNTIME DESTINATION bin)
+install(TARGETS satsolv ipasir RUNTIME DESTINATION bin LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)
+install(FILES include/ipasir.h DESTINATION include)
 

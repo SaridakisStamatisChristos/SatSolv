@@ -1,6 +1,7 @@
 #include "satsolv/parser.hpp"
 #include "satsolv/solver.hpp"
 #include "satsolv/compact_solver.hpp"
+#include "satsolv/input.hpp"
 
 #include <chrono>
 #include <charconv>
@@ -51,8 +52,19 @@ void require_distinct_paths(const std::filesystem::path& input,
 
 void usage(std::ostream& os) {
     os << "SatSolv 0.3.0\n"
-          "Usage: satsolv <instance.cnf> [options]\n"
+          "Usage: satsolv <instance.cnf[.gz|.xz]> [options]\n"
           "Options:\n"
+          "  --baseline          qualified Hybrid (default for ordinary CLI)\n"
+          "  --legacy            plain configurable CDCL route\n"
+          "  --modern            integrated CDCL modernization profile\n"
+          "  --modern-feature <name> enable one modernization module\n"
+          "  --no-modern-feature <name> disable one module after profile selection\n"
+          "  --modern-reduction <fixed|linear|sqrt|linear3000>\n"
+          "  --modern-inprocess-interval <n>  root BVE cadence\n"
+          "  --modern-rephase-interval <n>   rephase cadence\n"
+          "  --modern-chrono-gap <n>         chronological backjump threshold\n"
+          "  --modern-pressure-bytes <n>     tracked database pressure threshold\n"
+          "  --threads <1..8>     native portfolio; memory-admitted\n"
           "  --proof <path>       emit DRAT proof (required to certify UNSAT)\n"
           "  --seed <u64>         deterministic tie/phase seed (default: 1)\n"
           "  --reduce-interval <n> learned-clause reduction interval (default: 2000)\n"
@@ -215,6 +227,25 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"peak_protected_literals\": " << s.peak_protected_literals << ",\n"
         << "  \"peak_birth_protected_clauses\": " << s.peak_birth_protected_clauses << ",\n"
         << "  \"recent_use_kept\": " << s.recent_use_kept << ",\n"
+        << "  \"tier_promotions\": " << s.tier_promotions << ",\n"
+        << "  \"tier_demotions\": " << s.tier_demotions << ",\n"
+        << "  \"pressure_reductions\": " << s.pressure_reductions << ",\n"
+        << "  \"next_reduction\": " << s.next_reduction << ",\n"
+        << "  \"chrono_backtracks\": " << s.chrono_backtracks << ",\n"
+        << "  \"chrono_retained\": " << s.chrono_retained << ",\n"
+        << "  \"trail_reused_restarts\": " << s.trail_reused_restarts << ",\n"
+        << "  \"trail_reused_levels\": " << s.trail_reused_levels << ",\n"
+        << "  \"vmtf_decisions\": " << s.vmtf_decisions << ",\n"
+        << "  \"rephases\": " << s.rephases << ",\n"
+        << "  \"locality_repacks\": " << s.locality_repacks << ",\n"
+        << "  \"locality_literals\": " << s.locality_literals << ",\n"
+        << "  \"inprocess_rounds\": " << s.inprocess_rounds << ",\n"
+        << "  \"inprocess_eliminated\": " << s.inprocess_eliminated << ",\n"
+        << "  \"inprocess_subsumed\": " << s.inprocess_subsumed << ",\n"
+        << "  \"preprocess_workspace\": " << s.preprocess_workspace << ",\n"
+        << "  \"preprocess_ssr\": " << s.preprocess_ssr << ",\n"
+        << "  \"portfolio_threads\": " << s.portfolio_threads << ",\n"
+        << "  \"portfolio_worker_errors\": " << s.portfolio_worker_errors << ",\n"
         << "  \"x_mode_switches\": " << s.x_mode_switches << ",\n"
         << "  \"x_stable_conflicts\": " << s.x_stable_conflicts << ",\n"
         << "  \"x_feedback\": " << s.x_feedback << ",\n"
@@ -318,13 +349,39 @@ int main(int argc, char** argv) {
         std::optional<std::filesystem::path> stats_json;
         satsolv::SolverConfig config;
         bool show_stats = false, compact = false, hybrid = false, compact_incompatible = false;
+        bool modern=false,legacy=false;
+        unsigned threads=1;
+        std::vector<std::pair<std::string,bool>> modern_features;
+        std::optional<satsolv::ReductionSchedule> reduction_override;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
-            if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
+            if(arg=="--experimental-x-hybrid"||arg=="--baseline"){hybrid=true;continue;}
+            if(arg=="--legacy"){legacy=true;continue;}
+            if(arg=="--modern"){modern=true;hybrid=true;continue;}
+            if(arg=="--modern-feature"||arg=="--no-modern-feature"||arg=="--modern-reduction"||
+                arg=="--threads"||arg=="--modern-inprocess-interval"||arg=="--modern-rephase-interval"||
+                arg=="--modern-chrono-gap"||arg=="--modern-pressure-bytes"){
+                if(++i>=argc)throw std::invalid_argument("missing value for "+arg);
+                const std::string value=argv[i];
+                if(arg=="--threads")threads=integer_option<unsigned>(value,arg);
+                else if(arg=="--modern-inprocess-interval")config.inprocess_interval=integer_option<std::uint64_t>(value,arg);
+                else if(arg=="--modern-rephase-interval")config.rephase_interval=integer_option<std::uint64_t>(value,arg);
+                else if(arg=="--modern-chrono-gap")config.chronological_gap=integer_option<int>(value,arg);
+                else if(arg=="--modern-pressure-bytes")config.pressure_threshold=integer_option<std::uint64_t>(value,arg);
+                else if(arg=="--modern-reduction"){
+                    using R=satsolv::ReductionSchedule;
+                    if(value=="fixed")reduction_override=R::Fixed;
+                    else if(value=="linear")reduction_override=R::Linear;
+                    else if(value=="sqrt")reduction_override=R::Sqrt;
+                    else if(value=="linear3000")reduction_override=R::Linear3000;
+                    else throw std::invalid_argument("unknown reduction schedule");
+                }else modern_features.emplace_back(value,arg=="--modern-feature");
+                continue;
+            }
             if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap" && arg!="--profile-core") compact_incompatible=true;
             if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
@@ -414,22 +471,31 @@ int main(int argc, char** argv) {
         }
         if (input.empty()) throw std::invalid_argument("missing CNF input path");
         require_distinct_paths(input,proof,stats_json);
-
-        if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
+        if(threads<1||threads>8)throw std::invalid_argument("threads must be in 1..8");
+        if(legacy&&(hybrid||compact))throw std::invalid_argument("legacy and Hybrid/Compact are mutually exclusive");
+        const bool modern_options=modern||!modern_features.empty()||reduction_override.has_value();
+        if(compact&&modern_options)throw std::invalid_argument("modern search requires the general CDCL lane");
+        if(!legacy&&!compact&&!hybrid&&!compact_incompatible)hybrid=true;
+        if((compact||hybrid)&&compact_incompatible&&!modern_options)
+            throw std::invalid_argument("advanced legacy flags require --legacy or --modern");
+        const auto prepare_start=std::chrono::steady_clock::now();
+        const satsolv::PreparedInput prepared(input);
+        const auto& cnf_path=prepared.path();
+        const double preparation_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-prepare_start).count();
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
         if((compact||hybrid)&&(!config.compact_gc_clauses||config.compact_gc_clauses>2000000))throw std::invalid_argument("invalid compact GC interval");
         std::uint64_t estimate=0;
         if(hybrid){
             // Conservative byte estimate of historical input, descriptors,
             // watches and variable arrays. No family names or expected truth.
-            std::ifstream in(input);std::string line;
+            std::ifstream in(cnf_path);std::string line;
             bool found=false;
             while(std::getline(in,line)){
                 const auto first=line.find_first_not_of(" \t\r\n");
                 if(first==std::string::npos||line[first]=='c')continue;
                 std::istringstream hs(line.substr(first));std::string p,k,extra;long long v=-1,c=-1;
                 if(!(hs>>p>>k>>v>>c)||p!="p"||k!="cnf"||(hs>>extra)||v<0||v>2147483647LL/2||c<0||c>2147483647LL)throw satsolv::ParseError("invalid hybrid DIMACS header");
-                const auto bytes=std::filesystem::file_size(input);
+                const auto bytes=std::filesystem::file_size(cnf_path);
                 const auto lim=std::numeric_limits<std::uint64_t>::max();
                 const auto fixed=128ULL*static_cast<std::uint64_t>(v)+112ULL*static_cast<std::uint64_t>(c);
                 estimate=bytes>(lim-fixed)/2?lim:fixed+2*bytes;
@@ -438,28 +504,32 @@ int main(int argc, char** argv) {
             if(!found)throw satsolv::ParseError("missing hybrid DIMACS header");
             compact=estimate>=1536ULL*1024*1024;
             if(!config.x_proof_byte_cap)config.x_proof_byte_cap=2ULL*1024*1024*1024;
-            if(!compact){
-                // Exact qualified X flags plus decision gap 131072.
-                config.target_phases=true;config.search_warmup=1000000;config.fast_core=true;
-                config.fast_bcp=true;config.literal_cache=true;
-                config.parity_refutation=true;config.parity_compact=true;config.parity_locality=true;
-                config.parity_lrat_output=true;config.parity_or_collapse=true;config.parity_cardinality=true;config.parity_sparse_hall=true;
-                config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
-                config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
-                config.x_cooperate=true;config.x_walk_decision_gap=131072;
+            if(!compact)satsolv::apply_qualified_profile(config);
+        }
+        if(!compact){
+            if(modern)satsolv::apply_modern_profile(config);
+            for(const auto& [name,enabled]:modern_features)satsolv::set_modern_feature(config,name,enabled);
+            if(reduction_override){
+                config.modern_reduction=*reduction_override;
+                if(*reduction_override==satsolv::ReductionSchedule::Fixed)config.modern_pressure=false;
             }
+        }else if(modern_options){
+            std::cerr<<"c modern CDCL features skipped: memory-admitted Compact route\n";
         }
         // Profiling is diagnostic only. The packed lane currently has no
         // exclusive phase instrumentation; its route and counters remain valid.
         if(compact&&config.profile_core&&!hybrid)throw std::invalid_argument("compact phase profiling is unavailable");
-        double parse_seconds=0.0;
+        double parse_seconds=preparation_seconds;
         satsolv::SolveOutput result=[&](){
-            if(compact)return satsolv::solve_compact(input,config,proof);
+            if(compact){
+                auto r=satsolv::solve_compact(cnf_path,config,proof);
+                r.stats.portfolio_threads=1;
+                return r;
+            }
             const auto parse_start=std::chrono::steady_clock::now();
-            const satsolv::Formula formula=satsolv::parse_dimacs(input);
-            parse_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-parse_start).count();
-            satsolv::Solver solver(config);
-            return solver.solve(formula,proof);
+            const satsolv::Formula formula=satsolv::parse_dimacs(cnf_path);
+            parse_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-parse_start).count();
+            return satsolv::solve_portfolio(formula,config,threads,proof);
         }();
         if(hybrid){result.stats.hybrid_route=compact?2:1;result.stats.hybrid_estimated_bytes=estimate;}
         // Recheck after proof creation (including aliases resolved only after
