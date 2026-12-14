@@ -12,10 +12,8 @@ from exhaustive_check import truth
 from x_compact_check import pigeon
 from proof_formats import verify_native_unsat
 
-BASE='0c5132e84f7727d60fce3035abbdc80aaf782bd0'
+BASE='56cc7d1b72db977027dcfa5416e36f52dc48720d'
 FLAGS=['--experimental-x-hybrid']
-STRUCTURAL=FLAGS+['--experimental-x-hybrid-closure']
-CLOSURE_KEYS={'closure_work','closure_units','closure_batches','closure_sources'}
 TIME_KEYS={'parse_seconds','solve_seconds','compact_parse_ns','compact_probe_ns','profile_ns'}
 def historical():
     return contract(SimpleNamespace(manifest=ROOT/'competition_manifest.json',baseline=ROOT.parent/'evidence/core-v19-baseline.json',x_baseline=ROOT.parent/'evidence/core-x-baseline.json'))
@@ -32,7 +30,7 @@ def paired(a,item,cnf,index,root):
     for n in order:
         args=SimpleNamespace(binary=a.control if n=='control' else a.candidate,drat_trim=a.drat_trim,lrat_check=a.lrat_check)
         with tempfile.TemporaryDirectory(dir=root) as w:
-            try:r=observation(args,'hybrid',{},root,{'expected':expected},cnf,Path(w),native_flags=FLAGS if n=='control' else STRUCTURAL)
+            try:r=observation(args,'hybrid',{},root,{'expected':expected},cnf,Path(w))
             except Exception as exc:r=dict(result='ERROR',issue=type(exc).__name__+': '+str(exc),eligible=False,verified=False)
             rec[n]=r
             print(item.get('name',item.get('gbd_hash')),n,r['result'],r.get('elapsed'),'proof',r.get('proof_bytes'),'rss',r.get('peak_rss_kib'),'verified',r.get('verified'),'issue',r.get('issue'),flush=True)
@@ -45,7 +43,7 @@ def pin(a):
                 binary_sha256={'control':digest(a.control),'candidate':digest(a.candidate)},
                 checkers={'drat':digest(a.drat_trim),'lrat':digest(a.lrat_check)},
                 environment=dict(cpu=Path('/proc/cpuinfo').read_text().split('model name',1)[-1].splitlines()[0],
-                platform=platform.platform(),solver_seconds=SEC,checker_seconds=CHECK,memory_gib_per_process=4,file_cap=CAP,seed=1),flags={'control':FLAGS,'candidate':STRUCTURAL},final_data_accessed=False)
+                platform=platform.platform(),solver_seconds=SEC,checker_seconds=CHECK,memory_gib_per_process=4,file_cap=CAP,seed=1),flags=FLAGS,final_data_accessed=False)
 def run(a):
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
     doc={**pin(a),'rows':[]};save(out/'results.json',doc)
@@ -101,31 +99,12 @@ def trace(a):
                     else:ok,_=verify_native_unsat(a.drat_trim,a.lrat_check,cnf,proof,30,st,st.get('hybrid_route')==1)
                     require(ok,'independent trace certificate')
                     observations.append(dict(stdout=r['stdout'],proof_sha256=digest(proof) if proof.exists() else None,
-                                            counters={k:v for k,v in st.items() if k not in TIME_KEYS|CLOSURE_KEYS}))
+                                            counters={k:v for k,v in st.items() if k not in TIME_KEYS}))
                 require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
                 rows.append(dict(case=i,mode=mode,seed=seed,truth='SAT' if sat else 'UNSAT',proof_sha256=observations[0]['proof_sha256'],
                                  counters=observations[0]['counters']))
-        # Changed search policy is certified, not required to reproduce
-        # baseline traces. Include nontrivial binary-only failed paths.
-        structural_cases=inputs+[(3,[[-1,2],[-2,3],[-3,-1]],True),
-                                 (4,[[-1,2],[-2,3],[-3,-1],[1,4],[1,-4]],False)]
-        active=0;structural_rows=[]
-        for i,(n,cs,sat) in enumerate(structural_cases):
-            cnf.write_text(f'p cnf {n} {len(cs)}\n'+''.join(' '.join(map(str,c))+' 0\n' for c in cs))
-            for seed in (1,2):
-                proof=root/'closure.proof';stats=root/'closure.json'
-                proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
-                rr=benchmark.run_cmd([str(a.candidate),str(cnf),'--proof',str(proof),'--stats-json',str(stats),'--seed',str(seed),*STRUCTURAL],30,4*1024**3)
-                require(not rr['timed_out'] and not rr['crashed'] and rr['exit_code']==(10 if sat else 20),'structural truth mismatch')
-                st=json.loads(stats.read_text())
-                if sat:ok,_=benchmark.verify_sat(Path(__file__).parent/'check_model.py',cnf,rr['stdout'],root)
-                else:ok,_=verify_native_unsat(a.drat_trim,a.lrat_check,cnf,proof,30,st,st.get('hybrid_route')==1)
-                require(ok and st['closure_work']<=4000000,'structural certificate or work cap')
-                active+=st['closure_units']>0
-                structural_rows.append(dict(case=i,seed=seed,units=st['closure_units'],work=st['closure_work'],truth='SAT' if sat else 'UNSAT'))
-        require(len(structural_rows)==172 and active>0,'actual structural unit coverage')
     require(len(rows)==296,'trace coverage')
-    save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'structural_rows':structural_rows,'structural_active':active,'passed':True})
+    save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'passed':True})
     print('PASS exact model/proof/counter traces',len(rows),'paired cases',flush=True)
 
 def analyze(rows,required,kind):
@@ -157,13 +136,12 @@ def aggregate(a):
     items,required,_=historical();pitems,_=pinned_rows();suites={'retention':[],'pilot':[]};all_docs=[]
     trace=json.loads((a.directory/'exact-trace'/'trace.json').read_text())
     require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==296,'trace evidence')
-    require(len(trace['structural_rows'])==172 and trace['structural_active']>0,'structural coverage')
     expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache','dynamic','rank') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
     require({(x['case'],x['mode'],x['seed']) for x in trace['rows']}==expected_trace and len(trace['rows'])==len(expected_trace),'trace matrix')
     for kind,keys in [('retention',[str(i) for i in range(6)]),('pilot',[x['gbd_hash'] for x in pitems])]:
         for key in keys:
             d=json.loads((a.directory/(kind+'-'+key)/'results.json').read_text());all_docs.append(d)
-            require(d['baseline_commit']==BASE and d['candidate_commit']==a.commit and not d['final_data_accessed'] and d['flags']=={'control':FLAGS,'candidate':STRUCTURAL},'source/flags pin')
+            require(d['baseline_commit']==BASE and d['candidate_commit']==a.commit and not d['final_data_accessed'] and d['flags']==FLAGS,'source/flags pin')
             env=d['environment'];require((env['solver_seconds'],env['checker_seconds'],env['memory_gib_per_process'],env['file_cap'],env['seed'])==(SEC,CHECK,4,CAP,1),'resource pin')
             expected=items[int(key)::6] if kind=='retention' else [next(x for x in pitems if x['gbd_hash']==key)]
             require([p['identity'] for p in d['rows']]==expected,'exact pair coverage')
@@ -176,12 +154,7 @@ def aggregate(a):
             suites[kind]+=d['rows']
     require(len(suites['retention'])==30 and len(suites['pilot'])==8,'full coverage')
     result={'baseline_commit':BASE,'candidate_commit':a.commit,'trace_pairs':trace['trace_pairs'],'retention':analyze(suites['retention'],required,'retention'),'pilot':analyze(suites['pilot'],set(),'pilot'),'observations':76,'promotion_authorized':False,'final_data_accessed':False,'general_sota_established':False}
-    result['structural_cases']=len(trace['structural_rows']);result['structural_active']=trace['structural_active']
-    # A structural policy needs a meaningful benefit, not merely tolerance.
-    b,c=result['retention']['metrics']['control'],result['retention']['metrics']['candidate']
-    p,q=result['pilot']['metrics']['control'],result['pilot']['metrics']['candidate']
-    result['meaningful_gain']=(c['solved']>b['solved'] or q['solved']>p['solved'] or (30*c['par2']+8*q['par2'])<=0.95*(30*b['par2']+8*p['par2']))
-    result['passed']=result['retention']['passed'] and result['pilot']['passed'] and result['meaningful_gain']
+    result['passed']=result['retention']['passed'] and result['pilot']['passed']
     save(a.output,{**result,'raw':all_docs,'trace':trace});print(json.dumps(result,indent=2),flush=True)
     require(result['passed'],'native no-regression gate failed; do not promote')
 

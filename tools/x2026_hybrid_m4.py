@@ -117,14 +117,12 @@ def prepare_official(a,root,out):
         if r['status']=='SMOKE_VERIFIED':entries[e['directory']]=e
     return entries
 
-def observation(a,name,entries,root,item,cnf,work,*,native_flags=None):
-    require(native_flags is None or name=='hybrid','native override limited to Hybrid')
+def observation(a,name,entries,root,item,cnf,work):
     native=name in NATIVE;proof=work/'proof.out';statsfile=work/'stats.json';log=work/'stdout.txt'
     require(not proof.exists(),'stale proof')
     if native:
         flags=(SPEC['native_flags']+(SPEC['scheduler_extra'] if name=='scheduler' else []) if name in ('x','scheduler') else
                ['--experimental-x-'+name] if name in ('compact','hybrid') else [])
-        if native_flags is not None:flags=list(native_flags)
         flags=flags+['--x-proof-byte-cap',str(CAP)]
         cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(SEC),'--seed','1',*flags];cwd=work;decl='drat'
     else:
