@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <stdexcept>
+#include <utility>
 
 namespace satsolv {
 namespace {
@@ -154,6 +156,151 @@ StrengthenResult strengthen_short(const Formula& input, bool ssr, bool implicati
     result.applied = result.ssr_removed != 0 || result.implication_removed != 0 || result.failed_units != 0;
     // Avoid changing normalization/watch order when no transformation fires.
     if (!result.applied) result.formula = {};
+    return result;
+}
+
+BinaryClosureResult binary_failed_closure(const Formula& input, std::uint64_t budget,
+    const std::function<bool()>& interrupted) {
+    BinaryClosureResult result;
+    if (!budget || input.variables <= 0 || input.variables > 50000 ||
+        input.clauses.size() > 200000 || interrupted()) return result;
+    const auto n = static_cast<std::size_t>(2 * input.variables);
+    // Two extra graph representations are bounded by the structural caps.
+    // Charge every clause, literal, graph vertex, edge and batch operation.
+    auto take = [&]() {
+        if (result.work >= budget) return false;
+        ++result.work;
+        return (result.work & 1023U) != 0U || !interrupted();
+    };
+    auto decode = [](std::size_t i) {
+        const int v = static_cast<int>(i/2 + 1);
+        return (i & 1U) ? -v : v;
+    };
+    std::uint64_t literals = 0;
+    std::vector<std::vector<std::size_t>> graph(n);
+    std::size_t edges = 0;
+    for (const auto& c : input.clauses) {
+        if (!take()) return result;
+        if (c.size() > 600000 - literals) return result;
+        literals += c.size();
+        for (int l : c) {
+            if (!take()) return result;
+            if (l == 0 || l < -input.variables || l > input.variables)
+                throw std::invalid_argument("closure literal outside variable range");
+        }
+        if (c.size() != 2 || c[0] == -c[1]) continue;
+        if (!take() || !take()) return result;
+        const auto a = index(c[0]), b = index(c[1]);
+        graph[a^1U].push_back(b);
+        graph[b^1U].push_back(a);
+        edges += 2;
+    }
+    if (!edges || interrupted()) return result;
+    // Iterative Kosaraju. Reverse neighbors of u are complements of
+    // forward neighbors of complement(u), by binary-clause symmetry.
+    std::vector<std::uint8_t> seen(n,0);
+    std::vector<std::size_t> order;
+    order.reserve(n);
+    std::vector<std::pair<std::size_t,std::size_t>> stack;
+    for (std::size_t s=0; s<n; ++s) {
+        if (!take()) return result;
+        if (seen[s]) continue;
+        seen[s]=1; stack.emplace_back(s,0);
+        while (!stack.empty()) {
+            auto& frame=stack.back();
+            const auto u=frame.first;
+            if (frame.second==graph[u].size()) {
+                order.push_back(u);stack.pop_back();continue;
+            }
+            if (!take()) return result;
+            const auto v=graph[u][frame.second++];
+            if (!seen[v]) {seen[v]=1;stack.emplace_back(v,0);}
+        }
+    }
+    const auto absent=n;
+    std::vector<std::size_t> comp(n,absent), pending;
+    std::size_t count=0;
+    for (auto it=order.rbegin();it!=order.rend();++it) {
+        if (!take()) return result;
+        if (comp[*it]!=absent) continue;
+        comp[*it]=count;pending.push_back(*it);
+        while (!pending.empty()) {
+            const auto u=pending.back();pending.pop_back();
+            for (auto w:graph[u^1U]) {
+                if (!take()) return result;
+                const auto v=w^1U;
+                if (comp[v]==absent) {comp[v]=count;pending.push_back(v);}
+            }
+        }
+        ++count;
+    }
+    // A contradictory component also yields a RUP unit. Root propagation
+    // then derives the contradiction; no special UNSAT status is needed.
+    for (std::size_t s=0;s<n;s+=2) {
+        if (!take()) return result;
+        if (comp[s]==comp[s^1U]) {
+            if (!interrupted()) result.units.push_back(decode(s^1U));
+            return result;
+        }
+    }
+    std::vector<std::vector<std::size_t>> dag(count);
+    for (std::size_t u=0;u<n;++u) {
+        if (!take()) return result;
+        for (auto v:graph[u]) {
+            if (!take()) return result;
+            if (comp[u]==comp[v]) continue;
+            if (comp[u]>=comp[v]) throw std::logic_error("closure SCC order");
+            dag[comp[u]].push_back(comp[v]);
+        }
+    }
+    // One representative per SCC suffices: root UP will propagate all
+    // other members of its complementary component. Reverse topological
+    // paths cannot exist, so only one polarity per variable can qualify.
+    std::vector<std::uint8_t> chosen(count,0);
+    std::vector<std::size_t> sources;
+    for (std::size_t s=0;s<n;++s) {
+        if (!take()) return result;
+        const auto a=comp[s], b=comp[s^1U];
+        if (a<b && !dag[a].empty() && !chosen[a]) {
+            chosen[a]=1;sources.push_back(s);
+        }
+    }
+    std::vector<std::uint64_t> masks(count,0);
+    for (std::size_t first=0;first<sources.size();first+=64) {
+        const auto width=std::min<std::size_t>(64,sources.size()-first);
+        std::size_t lo=count,hi=0;
+        for (std::size_t k=0;k<width;++k) {
+            if (!take()) return result;
+            const auto s=sources[first+k];
+            lo=std::min(lo,comp[s]);hi=std::max(hi,comp[s^1U]);
+            masks[comp[s]]|=std::uint64_t{1}<<k;
+        }
+        for (std::size_t u=lo;u<=hi;++u) {
+            if (!take()) return result;
+            const auto bits=masks[u];
+            if (!bits) continue;
+            for (auto v:dag[u]) {
+                if (!take()) return result;
+                if (v<=hi) masks[v]|=bits;
+            }
+        }
+        // Only completed sweeps yield units. An exhausted verification or
+        // clearing step may discard work, never infer from a partial mask.
+        std::vector<int> proved;
+        for (std::size_t k=0;k<width;++k) {
+            if (!take()) return result;
+            const auto s=sources[first+k];
+            if (masks[comp[s^1U]] & (std::uint64_t{1}<<k))
+                proved.push_back(decode(s^1U));
+        }
+        if (interrupted()) return result;
+        result.units.insert(result.units.end(),proved.begin(),proved.end());
+        ++result.batches;result.sources+=width;
+        for (std::size_t u=lo;u<=hi;++u) {
+            if (!take()) return result;
+            masks[u]=0;
+        }
+    }
     return result;
 }
 }

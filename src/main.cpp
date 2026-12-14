@@ -59,6 +59,7 @@ void usage(std::ostream& os) {
           "  --time-limit <sec>   wall-clock limit; 0 means unlimited\n"
           "  --experimental-x-compact use packed native CDCL (seed/time/proof/stats and compact options)\n"
           "  --experimental-x-hybrid select by header/file-size memory estimate (same options)\n"
+          "  --experimental-x-hybrid-closure bounded binary failed-literal closure (requires Hybrid)\n"
           "  --x-compact-gc-clauses <n> initial learned clause collection threshold\n"
           "  --x-proof-byte-cap <n> proof byte ceiling; 0 unlimited\n"
           "  --no-congruence      ablate SCC/AND-gate congruence\n"
@@ -262,6 +263,10 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"ssr_removed\": " << s.ssr_removed << ",\n"
         << "  \"implication_removed\": " << s.implication_removed << ",\n"
         << "  \"binary_failed_units\": " << s.binary_failed_units << ",\n"
+        << "  \"closure_work\": " << s.closure_work << ",\n"
+        << "  \"closure_units\": " << s.closure_units << ",\n"
+        << "  \"closure_batches\": " << s.closure_batches << ",\n"
+        << "  \"closure_sources\": " << s.closure_sources << ",\n"
         << "  \"probe_work\": " << s.probe_work << ",\n"
         << "  \"probe_attempts\": " << s.probe_attempts << ",\n"
         << "  \"probe_rounds\": " << s.probe_rounds << ",\n"
@@ -317,7 +322,7 @@ int main(int argc, char** argv) {
         std::optional<std::filesystem::path> proof;
         std::optional<std::filesystem::path> stats_json;
         satsolv::SolverConfig config;
-        bool show_stats = false, compact = false, hybrid = false, compact_incompatible = false;
+        bool show_stats = false, compact = false, hybrid = false, compact_incompatible = false, closure = false;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
@@ -325,6 +330,7 @@ int main(int argc, char** argv) {
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
             if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
+            if (arg == "--experimental-x-hybrid-closure") { closure = true; continue; }
             if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap") compact_incompatible=true;
             if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
@@ -417,6 +423,7 @@ int main(int argc, char** argv) {
 
         if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
+        if(closure&&!hybrid)throw std::invalid_argument("closure requires --experimental-x-hybrid");
         if((compact||hybrid)&&(!config.compact_gc_clauses||config.compact_gc_clauses>2000000))throw std::invalid_argument("invalid compact GC interval");
         std::uint64_t estimate=0;
         if(hybrid){
@@ -447,6 +454,7 @@ int main(int argc, char** argv) {
                 config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
                 config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
                 config.x_cooperate=true;config.x_walk_decision_gap=131072;
+                config.x_binary_closure=closure;
             }
         }
         double parse_seconds=0.0;

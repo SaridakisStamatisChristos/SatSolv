@@ -5,6 +5,17 @@
 #include <vector>
 
 namespace satsolv {
+// Root-unit discovery from the binary implication graph. Every returned
+// unit is independently RUP from the input; no formula replacement.
+struct BinaryClosureResult {
+    std::vector<int> units;
+    std::uint64_t work = 0;
+    std::uint64_t batches = 0;
+    std::uint64_t sources = 0;
+};
+BinaryClosureResult binary_failed_closure(const Formula& input, std::uint64_t budget,
+    const std::function<bool()>& interrupted);
+
 struct StrengthenResult {
     Formula formula;
     bool applied = false;

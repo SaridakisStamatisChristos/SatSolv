@@ -1,4 +1,4 @@
-name: SatSolv-X exact conflict analysis gate
+name: SatSolv-X structural binary closure gate
 on:
   push:
     branches: ['research/satsolv-x-qualification']
@@ -6,13 +6,16 @@ on:
       - 'include/satsolv/indexed_heap.hpp'
       - 'include/satsolv/solver.hpp'
       - 'src/solver_v2.cpp'
+      - 'src/strengthen.cpp'
+      - 'src/main.cpp'
+      - 'tools/x2026_hybrid_m4.py'
       - 'tools/x_native_exact_gate.py'
       - '.github/workflows/x-native-exact-gate.yml'
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  BASE: 56cc7d1b72db977027dcfa5416e36f52dc48720d
+  BASE: 0c5132e84f7727d60fce3035abbdc80aaf782bd0
 jobs:
   trace:
     runs-on: ubuntu-24.04

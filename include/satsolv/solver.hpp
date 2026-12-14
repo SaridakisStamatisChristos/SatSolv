@@ -56,6 +56,8 @@ struct SolverConfig {
     bool short_ssr = false;
     bool implication_strengthen = false;
     bool strengthen_keep_activity = false;
+    bool x_binary_closure = false;
+    std::uint64_t x_binary_closure_budget = 4000000;
     bool root_probe = false;
     bool split_probe = false;
     std::uint64_t split_probe_budget = 2000000;
@@ -122,6 +124,7 @@ struct SolverStats {
     std::uint64_t deleted_learnt_clauses = 0;
     std::size_t max_trail = 0;
     std::uint64_t proof_bytes = 0;
+    std::uint64_t closure_work = 0, closure_units = 0, closure_batches = 0, closure_sources = 0;
     std::uint64_t congruence_equivalences = 0;
     std::uint64_t congruence_and_gates = 0;
     std::uint64_t congruence_work = 0;

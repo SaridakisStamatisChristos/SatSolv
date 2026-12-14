@@ -57,7 +57,57 @@ satsolv::StrengthenResult check(const satsolv::Formula& original, bool ssr, bool
     return r;
 }
 }
+namespace {
+void check_closure(const satsolv::Formula& f,std::uint64_t budget,bool stop=false) {
+    auto proof=f;
+    const auto r=satsolv::binary_failed_closure(f,budget,[stop](){return stop;});
+    assert(r.work<=budget);
+    if(stop||!budget)assert(r.units.empty());
+    for(int u:r.units){
+        assert(rup(f,{u})); // independently RUP even without earlier units
+        proof.clauses.push_back({u});
+    }
+    if(f.variables<=10)for(unsigned bits=0;bits<(1U<<static_cast<unsigned>(f.variables));++bits)
+        assert(satisfied(f,bits)==satisfied(proof,bits));
+}
+void closure_invariants(){
+    using satsolv::Formula;
+    // 1 -> 2 -> 3 -> -1; no SCC equivalence, assumption 1 fails.
+    const Formula chain{3,{{-1,2},{-2,3},{-3,-1}}};
+    const auto witness=satsolv::binary_failed_closure(chain,10000,[]{return false;});
+    assert(std::find(witness.units.begin(),witness.units.end(),-1)!=witness.units.end());
+    check_closure(chain,10000);
+    // Complementary SCC, duplicate literal, tautology, empty clause.
+    check_closure(Formula{2,{{-1,2},{-2,-1},{1,-2},{2,1}}},10000);
+    check_closure(Formula{1,{{-1,-1},{1,-1}}},10000);
+    check_closure(Formula{2,{{},{1,2}}},10000);
+    check_closure(chain,0);check_closure(chain,10000,true);
+    // More than 64 independent sources with long implication paths.
+    Formula wide;wide.variables=192;
+    for(int v=1;v<=190;v+=3){
+        wide.clauses.push_back({-v,v+1});
+        wide.clauses.push_back({-(v+1),v+2});
+        wide.clauses.push_back({-(v+2),-v});
+    }
+    const auto multi=satsolv::binary_failed_closure(wide,100000,[]{return false;});
+    assert(multi.batches>=2 && multi.units.size()>=64);
+    check_closure(wide,100000);
+    std::mt19937 rng(0xC105u);
+    for(unsigned t=0;t<1000;++t){
+        Formula f;f.variables=2+static_cast<int>(rng()%7U);
+        for(unsigned j=0,k=rng()%40U;j<k;++j){
+            int a=1+static_cast<int>(rng()%static_cast<unsigned>(f.variables));
+            int b=1+static_cast<int>(rng()%static_cast<unsigned>(f.variables));
+            f.clauses.push_back({(rng()&1U)?a:-a,(rng()&1U)?b:-b});
+        }
+        for(auto budget:{0ULL,1ULL,31ULL,127ULL,1023ULL,100000ULL})
+            check_closure(f,budget);
+    }
+    std::cout<<"PASS bounded binary closure RUP and exhaustive model preservation\n";
+}
+}
 int main() {
+    closure_invariants();
     using satsolv::Formula;
     assert(check(Formula{3, {{1, 2, 3}, {-1, 2}}}, true, false, 10000).ssr_removed > 0);
     assert(check(Formula{4, {{-1, 4}, {-4, 2}, {1, 2, 3}}}, false, true, 10000).implication_removed > 0);

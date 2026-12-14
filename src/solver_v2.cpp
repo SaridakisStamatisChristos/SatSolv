@@ -1470,6 +1470,19 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         if (root_unsat_) break;
     }
 
+    if (!root_unsat_ && config_.x_binary_closure && !timed_out()) {
+        const auto closure = binary_failed_closure(*input, config_.x_binary_closure_budget,
+            [this]() { return timed_out(); });
+        stats_.closure_work=closure.work;stats_.closure_batches=closure.batches;
+        stats_.closure_sources=closure.sources;
+        for (int lit : closure.units) {
+            if (timed_out()) break;
+            // Each unit is RUP from the retained input binary clauses.
+            // Retain original branching activities and formula/model mapping.
+            log_clause({lit});add_clause({lit},false);++stats_.closure_units;
+            if (root_unsat_) break;
+        }
+    }
     if (!initial_activity.empty()) activity_.swap(initial_activity);
     order_heap_.reset(activity_, heap_rank_);
     for (int v = 1; v <= nvars_; ++v) {
