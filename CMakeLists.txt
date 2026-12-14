@@ -8,6 +8,7 @@ add_library(satsolv_core
     src/parser.cpp
     src/compact_solver.cpp
     src/solver_v2.cpp
+    src/modern_search.cpp
     src/simplifier.cpp
     src/eliminate.cpp
     src/congruence.cpp

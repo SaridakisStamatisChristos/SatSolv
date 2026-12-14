@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <optional>
 #include <queue>
@@ -33,11 +34,19 @@ inline constexpr std::array<const char*, static_cast<std::size_t>(ProfilePhase::
     "branch", "insert", "proof", "inprocessing", "heuristics", "other", "finalization"
 };
 
+enum class ReductionSchedule : std::uint8_t { Fixed, Linear, Sqrt, Linear3000 };
 struct SolverConfig {
     std::uint64_t seed = 1;
     double time_limit_seconds = 0.0;
     int restart_base = 100;
     int reduce_interval = 2000;
+    ReductionSchedule modern_reduction=ReductionSchedule::Fixed;
+    bool modern_pressure=false, chronological=false, trail_reuse=false, vmtf=false, rephase=false, locality=false;
+    bool modern_preprocess=false, modern_inprocess=false;
+    std::uint64_t preprocessing_workspace=256ULL*1024*1024;
+    std::uint64_t pressure_threshold=512ULL*1024*1024;
+    std::function<bool()> stop_requested;
+    std::function<void(const std::vector<int>&)> learned_callback;
     double var_decay = 0.95;
     double clause_decay = 1.0;
     bool binary_minimize = false;
@@ -146,6 +155,11 @@ struct SolverStats {
     std::uint64_t peak_protected_literals = 0;
     std::uint64_t peak_birth_protected_clauses = 0;
     std::uint64_t recent_use_kept = 0;
+    std::uint64_t tier_promotions=0,tier_demotions=0,pressure_reductions=0,next_reduction=0;
+    std::uint64_t chrono_backtracks=0,chrono_retained=0,trail_reused_restarts=0,trail_reused_levels=0;
+    std::uint64_t vmtf_decisions=0,rephases=0,locality_repacks=0,locality_literals=0;
+    std::uint64_t inprocess_rounds=0,inprocess_eliminated=0,inprocess_subsumed=0;
+    std::uint64_t preprocess_workspace=0,preprocess_ssr=0,portfolio_threads=0;
     std::uint64_t x_mode_switches=0, x_stable_conflicts=0, x_feedback=0, x_feedback_variables=0, x_probe_backoffs=0, x_utility_reductions=0;
     std::uint64_t x_decision_triggers=0;
     std::uint64_t walk_search_ticks=0, walk_trigger_conflicts=0, walk_trigger_kind=0;
@@ -217,6 +231,7 @@ private:
         bool learnt = false;
         bool deleted = false;
         bool used = false;
+        std::uint8_t tier=2; // local=2, middle=1, core=0
     };
 
     struct Watcher {
@@ -303,6 +318,22 @@ private:
     std::uint64_t restart_index_ = 1;
     std::uint64_t conflicts_since_restart_ = 0;
     std::uint64_t next_restart_ = 100;
+    std::uint64_t next_reduce_=2000,next_rephase_=10000,next_inprocess_=20000,vmtf_clock_=0;
+    int vmtf_head_=0,vmtf_cursor_=0;
+    std::vector<int> vmtf_prev_,vmtf_next_;
+    std::vector<std::uint64_t> vmtf_stamp_;
+    std::vector<std::int8_t> original_phase_,best_phase_,walker_phase_;
+    std::size_t best_phase_depth_=0;
+    void vmtf_touch(int v);
+    bool focused_vmtf() const noexcept;
+    int restart_level() const;
+    void remember_phase();
+    void apply_rephase();
+    void repack_literals();
+    static std::uint64_t reduction_gap(ReductionSchedule,std::uint64_t) noexcept;
+    void advance_reduction();
+    int conflict_level(int cid) const;
+    int root_inprocess(std::vector<Elimination>& extension);
     int vivify_ignored_ = -1;
     std::uint64_t vivify_left_ = 0;
     std::uint64_t next_vivify_ = 2000;
