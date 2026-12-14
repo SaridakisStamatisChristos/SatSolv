@@ -120,3 +120,8 @@ remain available through explicit experimental flags. See
 [comparative audit, invariants and executed checks](docs/structural-repair.md).
 Frozen full-corpus paired qualification and comparator runs are required before
 adoption. Main is unchanged; no global superiority claim is made.
+
+
+## Integrated modernization (research)
+
+Ordinary CLI selects the qualified Hybrid. Use `--baseline` explicitly or `--modern` for the integrated modernization profile, `--modern-reduction linear|sqrt|linear3000`, `--threads N`, and module-level `--modern-feature` / `--no-modern-feature` options. Gzip and XZ support is available when zlib and liblzma are linked. The shared IPASIR library is built and installed with its C header. See [modernization ledger](docs/x-modern-integrated.md) for precise capabilities, limits and qualification status. The new profile is not yet performance-qualified.

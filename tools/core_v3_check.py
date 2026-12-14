@@ -43,7 +43,7 @@ def main():
             exhaustive_check.write_cnf(cnf, n, clauses)
             expected = exhaustive_check.truth(n, clauses)
             for config, seed in itertools.product(configs, (1, 999)):
-                p = subprocess.run([str(binary), str(cnf), '--proof', str(proof), '--seed', str(seed), *config], capture_output=True, text=True, timeout=10)
+                p = subprocess.run([str(binary), str(cnf), '--legacy', '--proof', str(proof), '--seed', str(seed), *config], capture_output=True, text=True, timeout=10)
                 out.write_text(p.stdout)
                 if p.returncode != (10 if expected else 20):
                     raise AssertionError((n, clauses, config, seed, p.returncode, p.stderr))

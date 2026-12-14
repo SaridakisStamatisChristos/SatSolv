@@ -25,7 +25,7 @@ def write_cnf(path, nvars, clauses):
 def run_one(binary: Path, nvars, clauses, tmp: Path, idx: int):
     cnf=tmp/f'f{idx}.cnf'; out=tmp/f'f{idx}.out'; proof=tmp/f'f{idx}.drat'
     write_cnf(cnf,nvars,clauses)
-    p=subprocess.run([str(binary),str(cnf),'--proof',str(proof),'--seed','1'],text=True,capture_output=True,timeout=5)
+    p=subprocess.run([str(binary),str(cnf),'--legacy','--proof',str(proof),'--seed','1'],text=True,capture_output=True,timeout=5)
     out.write_text(p.stdout)
     expected=truth(nvars,clauses)
     got_sat='s SATISFIABLE' in p.stdout
