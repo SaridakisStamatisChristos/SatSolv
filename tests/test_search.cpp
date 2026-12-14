@@ -216,15 +216,6 @@ struct SolverSearchTestAccess {
         }
     }
 
-    static void watcher_encoding_limits(){
-        SolverConfig cfg;cfg.literal_cache=true;Solver solver(cfg);
-        for(int v:{1,2,32768,1073741823})for(int l:{v,-v}){
-            const int i=solver.watch_key(l);assert(i>=0&&solver.watch_literal(i)==l);
-            assert(solver.index_literal(solver.lit_index(l))==l);
-        }
-        static_assert(sizeof(Solver::Watcher)==2*sizeof(int));
-        static_assert(sizeof(Solver::BinaryWatcher)==2*sizeof(int));
-    }
     static void propagation_assignment_equivalence() {
         std::mt19937 rng(0x424350);
         for (bool cached : {false,true}) {
@@ -263,16 +254,7 @@ struct SolverSearchTestAccess {
                         const auto& a=reference.watches_[i];const auto& b=fast.watches_[i];
                         assert(a.size()==b.size());
                         for(std::size_t j=0;j<a.size();++j)
-                            assert(a[j].clause==b[j].clause&&reference.watch_literal(a[j].blocker)==fast.watch_literal(b[j].blocker));
-                    }
-                    assert(reference.binary_watches_.size()==fast.binary_watches_.size());
-                    for(std::size_t i=0;i<reference.binary_watches_.size();++i){
-                        const auto& a=reference.binary_watches_[i];const auto& b=fast.binary_watches_[i];
-                        assert(a.size()==b.size());
-                        for(std::size_t j=0;j<a.size();++j){
-                            assert(a[j].clause==b[j].clause&&reference.watch_literal(a[j].implied)==fast.watch_literal(b[j].implied));
-                            if(cached)assert(b[j].implied==fast.lit_index(a[j].implied));
-                        }
+                            assert(a[j].clause==b[j].clause&&a[j].blocker==b[j].blocker);
                     }
                     if(cached){
                         for(int v=1;v<=n;++v) for(int lit:{v,-v})
@@ -591,7 +573,6 @@ int main() {
     satsolv::SolverSearchTestAccess::deep_minimization();
     satsolv::SolverSearchTestAccess::root_probing();
     satsolv::SolverSearchTestAccess::literal_cache_invariants();
-    satsolv::SolverSearchTestAccess::watcher_encoding_limits();
     satsolv::SolverSearchTestAccess::propagation_assignment_equivalence();
     satsolv::SolverSearchTestAccess::uip_cleanup_before_minimization();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;

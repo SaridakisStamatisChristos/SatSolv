@@ -212,13 +212,13 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
     const int first = clause_lit(stored, 0);
     const int second = clause_lit(stored, 1);
     if (stored.size == 2) {
-        binary_watches_[static_cast<std::size_t>(lit_index(first))].push_back(BinaryWatcher{cid, watch_key(second)});
-        binary_watches_[static_cast<std::size_t>(lit_index(second))].push_back(BinaryWatcher{cid, watch_key(first)});
+        binary_watches_[static_cast<std::size_t>(lit_index(first))].push_back(BinaryWatcher{cid, second});
+        binary_watches_[static_cast<std::size_t>(lit_index(second))].push_back(BinaryWatcher{cid, first});
         return cid;
     }
 
-    watches_[static_cast<std::size_t>(lit_index(first))].push_back(Watcher{cid, watch_key(second)});
-    watches_[static_cast<std::size_t>(lit_index(second))].push_back(Watcher{cid, watch_key(first)});
+    watches_[static_cast<std::size_t>(lit_index(first))].push_back(Watcher{cid, second});
+    watches_[static_cast<std::size_t>(lit_index(second))].push_back(Watcher{cid, first});
     return cid;
 }
 
@@ -292,16 +292,6 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
         if constexpr (Cached) return literal_values_[static_cast<std::size_t>(lit_index(lit))];
         else return value_lit(lit);
     };
-    // Cache indices are precomputed in watcher payloads, eliminating the
-    // signed-to-dense conversion on the common blocker/binary read path.
-    const auto read_watch = [this](int key) noexcept -> int {
-        if constexpr(Cached) return literal_values_[static_cast<std::size_t>(key)];
-        else return value_lit(key);
-    };
-    const auto encode_watch = [this](int lit) noexcept -> int {
-        if constexpr(Cached) return lit_index(lit);
-        else return lit;
-    };
     [[maybe_unused]] const auto charge = [this]() {
         if (probing_) {
             if (probe_left_ == 0) return false;
@@ -330,12 +320,11 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
             if constexpr(CountTicks)++ticks;
             if constexpr (Vivifying) { if (!charge()) return -3; }
             // Binary clauses are never reduced; the watcher is the implication.
-            const int value = read_watch(watcher.implied);
+            const int value = read_value(watcher.implied);
             if (value == 0) return watcher.clause;
             if (value < 0) {
-                const int implied=Cached?index_literal(watcher.implied):watcher.implied;
-                if constexpr (Fast) enqueue_unassigned_impl<Cached>(implied, watcher.clause);
-                else if (!enqueue(implied, watcher.clause)) return watcher.clause;
+                if constexpr (Fast) enqueue_unassigned_impl<Cached>(watcher.implied, watcher.clause);
+                else if (!enqueue(watcher.implied, watcher.clause)) return watcher.clause;
             }
         }
 
@@ -348,7 +337,7 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
                 if (ws[i].clause == vivify_ignored_) { ++i; continue; }
             }
             if constexpr(!NoTelemetry)if (config_.telemetry) ++stats_.watch_visits;
-            if (read_watch(ws[i].blocker) == 1) {
+            if (read_value(ws[i].blocker) == 1) {
                 if constexpr(!NoTelemetry)if (config_.telemetry) ++stats_.blocker_hits;
                 ++i;
                 continue;
@@ -372,9 +361,8 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
 
             const int other_slot = 1 - false_slot;
             const int other_lit = clause_lit(c, static_cast<std::size_t>(other_slot));
-            const int other_key=encode_watch(other_lit);
-            ws[i].blocker = other_key;
-            const int watched_value = read_watch(other_key);
+            ws[i].blocker = other_lit;
+            const int watched_value = read_value(other_lit);
             if (watched_value == 1) {
                 ++i;
                 continue;
@@ -395,7 +383,7 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
                     std::swap(clause_lit(c, static_cast<std::size_t>(false_slot)), clause_lit(c, k));
                     c.scan_cursor = static_cast<std::uint32_t>(k + 1 < static_cast<std::size_t>(c.size) ? k + 1 : 2);
                     const int new_watch = clause_lit(c, static_cast<std::size_t>(false_slot));
-                    const Watcher moved_watcher{cid, other_key};
+                    const Watcher moved_watcher{cid, other_lit};
                     ws[i] = ws.back();
                     ws.pop_back();
                     watches_[static_cast<std::size_t>(lit_index(new_watch))].push_back(moved_watcher);
@@ -467,7 +455,7 @@ int Solver::probe_database(std::uint64_t budget) {
                     for (const auto& edge : binary_watches_[static_cast<std::size_t>(lit_index(-assumption))]) {
                         if (probe_left_ == 0) { present = true; break; }
                         --probe_left_; ++stats_.probe_work;
-                        if (edge.implied == watch_key(implied)) { present = true; break; }
+                        if (edge.implied == implied) { present = true; break; }
                     }
                     if (!present) consequences.push_back(implied);
                 }
@@ -931,7 +919,7 @@ bool Solver::reach_redundant(int q,std::uint64_t& budget){
             if(!budget)return false;
             --budget;++stats_.reach_minimize_work;
             if(clauses_[static_cast<std::size_t>(edge.clause)].deleted)continue;
-            const int to=watch_literal(edge.implied);
+            const int to=edge.implied;
             if(to!=q&&literal_marks_[static_cast<std::size_t>(lit_index(to))]==literal_epoch_)
                 return true;
             const auto idx=static_cast<std::size_t>(lit_index(to));
@@ -1006,8 +994,7 @@ void Solver::minimize_clause(std::vector<int>& clause) {
             for (const auto& edge : binary_watches_[static_cast<std::size_t>(lit_index(-q))]) {
                 if (budget == 0) break;
                 --budget; ++stats_.binary_edges_scanned;
-                const int implied=watch_literal(edge.implied);
-                if (implied != q && literal_marks_[static_cast<std::size_t>(lit_index(implied))] == literal_epoch_) {
+                if (edge.implied != q && literal_marks_[static_cast<std::size_t>(lit_index(edge.implied))] == literal_epoch_) {
                     removable = true; break;
                 }
             }
