@@ -59,7 +59,6 @@ void usage(std::ostream& os) {
           "  --time-limit <sec>   wall-clock limit; 0 means unlimited\n"
           "  --experimental-x-compact use packed native CDCL (seed/time/proof/stats and compact options)\n"
           "  --experimental-x-hybrid select by header/file-size memory estimate (same options)\n"
-          "  --experimental-x-hybrid-combined opt-in retention + deep minimization on Hybrid X route\n"
           "  --x-compact-gc-clauses <n> initial learned clause collection threshold\n"
           "  --x-proof-byte-cap <n> proof byte ceiling; 0 unlimited\n"
           "  --no-congruence      ablate SCC/AND-gate congruence\n"
@@ -233,7 +232,6 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"compact_storage_stop\": " << s.compact_storage_stop << ",\n"
         << "  \"proof_budget_stop\": " << s.proof_budget_stop << ",\n"
         << "  \"hybrid_route\": " << s.hybrid_route << ",\n"
-        << "  \"hybrid_combined_active\": " << s.hybrid_combined_active << ",\n"
         << "  \"hybrid_estimated_bytes\": " << s.hybrid_estimated_bytes << ",\n"
         << "  \"compact_parse_ns\": " << s.compact_parse_ns << ",\n"
         << "  \"compact_probe_ns\": " << s.compact_probe_ns << ",\n"
@@ -319,7 +317,7 @@ int main(int argc, char** argv) {
         std::optional<std::filesystem::path> proof;
         std::optional<std::filesystem::path> stats_json;
         satsolv::SolverConfig config;
-        bool show_stats = false, compact = false, hybrid = false, compact_incompatible = false, hybrid_combined = false;
+        bool show_stats = false, compact = false, hybrid = false, compact_incompatible = false;
 
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
@@ -327,7 +325,6 @@ int main(int argc, char** argv) {
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
             if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
-            if (arg == "--experimental-x-hybrid-combined") { hybrid_combined = true; continue; }
             if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap") compact_incompatible=true;
             if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
@@ -418,7 +415,6 @@ int main(int argc, char** argv) {
         if (input.empty()) throw std::invalid_argument("missing CNF input path");
         require_distinct_paths(input,proof,stats_json);
 
-        if(hybrid_combined&&!hybrid)throw std::invalid_argument("combined mode requires --experimental-x-hybrid");
         if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
         if((compact||hybrid)&&(!config.compact_gc_clauses||config.compact_gc_clauses>2000000))throw std::invalid_argument("invalid compact GC interval");
@@ -451,7 +447,6 @@ int main(int argc, char** argv) {
                 config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
                 config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
                 config.x_cooperate=true;config.x_walk_decision_gap=131072;
-                if(hybrid_combined){config.x_retention=true;config.deep_minimize=true;}
             }
         }
         double parse_seconds=0.0;
@@ -463,8 +458,7 @@ int main(int argc, char** argv) {
             satsolv::Solver solver(config);
             return solver.solve(formula,proof);
         }();
-        if(hybrid){result.stats.hybrid_route=compact?2:1;result.stats.hybrid_estimated_bytes=estimate;
-            result.stats.hybrid_combined_active=hybrid_combined&&!compact?1:0;}
+        if(hybrid){result.stats.hybrid_route=compact?2:1;result.stats.hybrid_estimated_bytes=estimate;}
         // Recheck after proof creation (including aliases resolved only after
         // creation on case-insensitive filesystems). Do not publish a result
         // before successful completion of requested certificate/telemetry IO.

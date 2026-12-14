@@ -56,21 +56,8 @@ def main():
             new,hybrid_trace=run(['--experimental-x-hybrid'],expected,'hybrid-small')
             assert new['hybrid_route']==1 and new['compact_path']==0 and trace==hybrid_trace
             for key in ('conflicts','decisions','propagations','restarts','proof_bytes'):assert old[key]==new[key],key
-        # M5.3 opt-in combined dispatcher must be trace-identical to the
-        # exact explicit M5.2 arm on the X route. Baseline remains unchanged.
-        combined=['--experimental-x-hybrid','--experimental-x-hybrid-combined']
-        explicit=flags+['--experimental-x-retention','--experimental-deep-minimize','--x-proof-byte-cap','2147483648']
-        for i in range(64):
-            n=rng.randrange(3,9)
-            cs=[[rng.choice((-1,1))*v for v in rng.sample(range(1,n+1),3)] for _ in range(rng.randrange(12,48))]
-            formula(n,cs);expected=10 if truth(n,cs) else 20
-            old,trace=run(explicit,expected,'combined-explicit')
-            new,actual=run(combined,expected,'combined-hybrid')
-            assert new['hybrid_route']==1 and new['hybrid_combined_active']==1 and trace==actual
-            for key in ('conflicts','decisions','propagations','restarts','proof_bytes','x_utility_reductions','deep_minimize_removed'):
-                assert old[key]==new[key],key
         formula(1,[[1],[-1]])
-        for options in (['--experimental-x-compact'],['--no-congruence'],['--experimental-x-hybrid'],combined):
+        for options in (['--experimental-x-compact'],['--no-congruence'],['--experimental-x-hybrid']):
             s,_=run(options+['--x-proof-byte-cap','1'],0,'proof-budget')
             assert s['proof_budget_stop']==1 and s['proof_bytes']<=1
         # A binary DRAT empty-clause record occupies exactly two bytes.
@@ -82,23 +69,15 @@ def main():
         formula(12*1024**2,[[]])
         s,_=run(['--experimental-x-hybrid'],20,'hybrid-compact-route')
         assert s['hybrid_route']==2 and s['compact_path']==1
-        assert s['hybrid_estimated_bytes']>=1536*1024**2 and s['hybrid_combined_active']==0
-        t,_=run(combined,20,'combined-compact-route')
-        assert t['hybrid_route']==2 and t['compact_path']==1 and t['hybrid_combined_active']==0
-        for key in ('conflicts','decisions','propagations','restarts','proof_bytes','compact_gc_cycles'):
-            assert s[key]==t[key],key
+        assert s['hybrid_estimated_bytes']>=1536*1024**2
         # Output paths must never alias the input or each other. Validate
         # preservation of original bytes for every native mode.
         formula(1,[[1],[-1]])
         original=cnf.read_bytes()
-        for bad in (['--experimental-x-hybrid-combined'],['--experimental-x-compact','--experimental-x-hybrid-combined'],combined+['--experimental-x-retention']):
-            r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),*bad],30,0 if a.sanitizer else 4*1024**3)
-            assert r['exit_code']==2 and not r['stdout'].strip(),r
-            rows.append({'case':'combined-invalid-flags','exit':2,'verified':False})
         alias=root/'hardlink.cnf'
         alias.hardlink_to(cnf)
         collision=root/'same-output'
-        for flags in ([],['--experimental-x-compact'],['--experimental-x-hybrid'],combined):
+        for flags in ([],['--experimental-x-compact'],['--experimental-x-hybrid']):
             for options in (['--proof',str(cnf)],['--proof',str(alias)],
                             ['--stats-json',str(cnf)],['--stats-json',str(alias)],
                             ['--proof',str(collision),'--stats-json',str(collision)]):
@@ -106,7 +85,7 @@ def main():
                 assert r['exit_code']==2 and not r['stdout'].strip() and cnf.read_bytes()==original and not collision.exists(),r
                 rows.append({'case':'output-alias-rejected','exit':2,'verified':False})
         # Requested statistics IO failure must not publish a definitive result.
-        for flags in ([],['--experimental-x-compact'],['--experimental-x-hybrid'],combined):
+        for flags in ([],['--experimental-x-compact'],['--experimental-x-hybrid']):
             r=benchmark.run_cmd([str(a.binary.resolve()),str(cnf),*flags,'--stats-json',str(root/'missing-dir'/'stats.json')],30,0 if a.sanitizer else 4*1024**3)
             assert r['exit_code']==3 and not r['stdout'].strip(),r
             rows.append({'case':'stats-io-failure','exit':3,'verified':False})

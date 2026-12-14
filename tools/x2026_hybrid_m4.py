@@ -117,17 +117,15 @@ def prepare_official(a,root,out):
         if r['status']=='SMOKE_VERIFIED':entries[e['directory']]=e
     return entries
 
-def observation(a,name,entries,root,item,cnf,work,*,native_flags=None,internal_seconds=SEC,seed=1):
+def observation(a,name,entries,root,item,cnf,work):
     native=name in NATIVE;proof=work/'proof.out';statsfile=work/'stats.json';log=work/'stdout.txt'
     require(not proof.exists(),'stale proof')
     if native:
         flags=(SPEC['native_flags']+(SPEC['scheduler_extra'] if name=='scheduler' else []) if name in ('x','scheduler') else
                ['--experimental-x-'+name] if name in ('compact','hybrid') else [])
-        if native_flags is not None:flags=list(native_flags)
         flags=flags+['--x-proof-byte-cap',str(CAP)]
-        cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(internal_seconds),'--seed',str(seed),*flags];cwd=work;decl='drat'
+        cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(SEC),'--seed','1',*flags];cwd=work;decl='drat'
     else:
-        require(native_flags is None and internal_seconds==SEC and seed==1,'official arm overrides forbidden')
         if name not in entries:return {'name':name,'result':'ERROR','verified':False,'eligible':False,'issue_kind':'comparator_preflight_failed','issue':'official build/smoke not qualified'}
         e=entries[name];src=root/e['author']/name/'src';decl,script,adapter=ADAPTERS[(e['author'],name)]
         require(digest(src/'run.sh')==script,'wrapper changed')
