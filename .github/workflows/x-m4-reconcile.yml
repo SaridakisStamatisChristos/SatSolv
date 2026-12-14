@@ -1,12 +1,5 @@
 name: SatSolv-X M4 evidence-only gate reconciliation
 on:
-  push:
-    branches: ['research/satsolv-x-qualification']
-    paths:
-      - 'tools/x_m4_policy.py'
-      - 'tools/x_m4_policy_test.py'
-      - 'tools/x2026_hybrid_m4.py'
-      - '.github/workflows/x-m4-reconcile.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -64,6 +64,7 @@ void usage(std::ostream& os) {
           "  --no-congruence      ablate SCC/AND-gate congruence\n"
           "  --experimental-watched-vivify enable bounded watched vivification\n"
           "  --experimental-eliminate enable clause-non-growing bounded resolution\n"
+          "  --experimental-scaled-eliminate bounded-workspace BVE and subsumption\n"
           "  --experimental-dynamic-lbd update learnt quality on reuse\n"
           "  --experimental-fixed-lbd-tier preserve birth tiers with legacy LBD\n"
           "  --experimental-rank-lbd rank by antecedent levels; fixed birth tiers\n"
@@ -207,6 +208,8 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"eliminated_variables\": " << s.eliminated_variables << ",\n"
         << "  \"elimination_work\": " << s.elimination_work << ",\n"
         << "  \"elimination_attempts\": " << s.elimination_attempts << ",\n"
+        << "  \"scaled_elimination_applied\": " << s.scaled_elimination_applied << ",\n"
+        << "  \"scaled_elimination_workspace\": " << s.scaled_elimination_workspace << ",\n"
         << "  \"tautological_resolvents\": " << s.tautological_resolvents << ",\n"
         << "  \"lbd_improvements\": " << s.lbd_improvements << ",\n"
         << "  \"lbd_tier_crossings\": " << s.lbd_tier_crossings << ",\n"
@@ -325,6 +328,7 @@ int main(int argc, char** argv) {
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
             if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
+            if (arg == "--experimental-scaled-eliminate") { config.scaled_eliminate = true; continue; }
             if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap" && arg!="--profile-core") compact_incompatible=true;
             if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
@@ -417,6 +421,7 @@ int main(int argc, char** argv) {
 
         if((compact||hybrid)&&compact_incompatible)throw std::invalid_argument("compact/hybrid lane supports only seed/time/proof/stats and compact options");
         if(compact&&hybrid)throw std::invalid_argument("select compact or hybrid, not both");
+        if(compact&&config.scaled_eliminate)throw std::invalid_argument("scaled elimination is unavailable in standalone Compact");
         if((compact||hybrid)&&(!config.compact_gc_clauses||config.compact_gc_clauses>2000000))throw std::invalid_argument("invalid compact GC interval");
         std::uint64_t estimate=0;
         if(hybrid){

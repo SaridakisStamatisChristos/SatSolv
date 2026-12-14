@@ -47,6 +47,8 @@ struct SolverConfig {
     bool congruence = true;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
+    bool scaled_eliminate = false;
+    std::uint64_t scaled_eliminate_workspace = 256ULL*1024*1024;
     bool dynamic_lbd = false;
     bool fixed_lbd_tier = false;
     bool rank_lbd = false;
@@ -138,6 +140,7 @@ struct SolverStats {
     std::uint64_t eliminated_variables = 0;
     std::uint64_t elimination_work = 0;
     std::uint64_t elimination_attempts = 0;
+    std::uint64_t scaled_elimination_applied=0, scaled_elimination_workspace=0;
     std::uint64_t tautological_resolvents = 0;
     std::uint64_t lbd_improvements = 0;
     std::uint64_t lbd_tier_crossings = 0;

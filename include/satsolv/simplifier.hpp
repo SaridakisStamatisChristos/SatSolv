@@ -20,6 +20,7 @@ struct SimplifyResult {
     std::uint64_t elimination_work = 0;
     std::uint64_t elimination_attempts = 0;
     std::uint64_t tautological_resolvents = 0;
+    std::uint64_t workspace_estimate = 0;
 };
 // The input is immutable. Every strengthening/resolvent is emitted before use.
 // Exhausted budgets stop an operation, never turn an incomplete scan into a proof.
@@ -29,5 +30,6 @@ SimplifyResult simplify_formula(const Formula&, std::uint64_t budget,
 void extend_model(std::vector<int>& model, const std::vector<Elimination>&);
 SimplifyResult eliminate_bounded(const Formula&, std::uint64_t budget,
     const std::function<void(const std::vector<int>&)>& emit,
-    const std::function<bool()>& interrupted);
+    const std::function<bool()>& interrupted, bool scaled = false,
+    std::uint64_t workspace_bytes = 256ULL*1024*1024);
 } // namespace satsolv
