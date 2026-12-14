@@ -231,6 +231,15 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"compact_minimized_literals\": " << s.compact_minimized_literals << ",\n"
         << "  \"compact_storage_stop\": " << s.compact_storage_stop << ",\n"
         << "  \"proof_budget_stop\": " << s.proof_budget_stop << ",\n"
+        << "  \"component_attempts\": " << s.component_attempts << ",\n"
+        << "  \"component_scan_work\": " << s.component_scan_work << ",\n"
+        << "  \"component_search_work\": " << s.component_search_work << ",\n"
+        << "  \"component_trials\": " << s.component_trials << ",\n"
+        << "  \"component_cache_hits\": " << s.component_cache_hits << ",\n"
+        << "  \"component_models\": " << s.component_models << ",\n"
+        << "  \"component_lemmas\": " << s.component_lemmas << ",\n"
+        << "  \"component_conditional_lemmas\": " << s.component_conditional_lemmas << ",\n"
+        << "  \"component_proof_records\": " << s.component_proof_records << ",\n"
         << "  \"hybrid_route\": " << s.hybrid_route << ",\n"
         << "  \"hybrid_estimated_bytes\": " << s.hybrid_estimated_bytes << ",\n"
         << "  \"compact_parse_ns\": " << s.compact_parse_ns << ",\n"
@@ -447,6 +456,7 @@ int main(int argc, char** argv) {
                 config.local_walk=true;config.split_probe=true;config.reach_minimize=true;config.quotient_reach=true;
                 config.specialized_hotpath=true;config.walk_tick_trigger=true;config.walk_reduced=true;
                 config.x_cooperate=true;config.x_walk_decision_gap=131072;
+                config.residual_component_solve=true;
             }
         }
         double parse_seconds=0.0;

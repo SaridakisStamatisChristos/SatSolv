@@ -89,6 +89,7 @@ void Solver::reset(int variables) {
     nvars_ = variables;
     stats_ = {};
     x_search_ = {};
+    component_cache_.clear();next_component_decision_=0;
     profile_phase_ = ProfilePhase::Setup;
     if (config_.profile_core) profile_last_ = std::chrono::steady_clock::now();
     clauses_.clear();
@@ -705,6 +706,71 @@ void Solver::cancel_until(int level) {
     if (config_.target_phases) target_shared_prefix_ = std::min(target_shared_prefix_, target);
     trail_lim_.resize(static_cast<std::size_t>(level));
     qhead_ = std::min(qhead_, trail_.size());
+}
+
+// Read-only residual snapshot at a global BCP fixpoint. Local search may
+// publish only a full compatible witness or a proof-lifted global conflict.
+int Solver::try_components(SolveOutput& output){
+    using namespace component_detail;
+    if(!config_.residual_component_solve||nvars_<32||nvars_>32768||clauses_.size()>65536||
+       decision_level()>16||stats_.component_attempts>=attempt_cap||
+       stats_.decisions<next_component_decision_||qhead_!=trail_.size()||timed_out())return -1;
+    ++stats_.component_attempts;
+    next_component_decision_=stats_.decisions+std::max<std::uint64_t>(1,stats_.decisions/2);
+    ProfileScope profile(*this,ProfilePhase::Heuristics);
+    CNF residual;std::uint64_t scan=0;
+    const auto charge=[&](){if(scan>=scan_cap)return false;++scan;++stats_.component_scan_work;return true;};
+    for(const auto& c:clauses_){
+        if(!charge())return -1;
+        if(c.deleted)continue;
+        std::vector<int> row;bool sat=false;
+        for(std::size_t i=0;i<c.size;++i){
+            if(!charge())return -1;
+            const int l=clause_lit(c,i),value=value_lit(l);
+            if(value==1){sat=true;break;}
+            if(value<0)row.push_back(l);
+        }
+        if(!sat){
+            if(row.size()<2)return -1;
+            residual.push_back(std::move(row));
+        }
+    }
+    auto groups=partition(nvars_,std::move(residual));
+    if(groups.size()<2)return -1;
+    std::vector<int> witness;bool complete=true;
+    std::uint64_t work=0;
+    std::size_t trials=0;
+    for(auto& group:groups){
+        if(trials>=trial_cap||work>=search_cap||timed_out()){complete=false;break;}
+        ++trials;++stats_.component_trials;
+        const auto before=work;
+        auto r=component_cache_.solve(std::move(group),work,stats_.component_cache_hits);
+        stats_.component_search_work+=work-before;
+        if(r.truth==Truth::Unknown){complete=false;continue;}
+        if(r.truth==Truth::Sat){witness.insert(witness.end(),r.model.begin(),r.model.end());continue;}
+        if(r.proof.empty()||!r.proof.back().empty())throw std::logic_error("component proof closure");
+        // Current decision assumptions reproduce all global propagated
+        // assignments by RUP (live reason clauses are locked). Each local
+        // blocker is lifted with the same negated decision prefix.
+        std::vector<int> guard;guard.reserve(trail_lim_.size());
+        for(auto it=trail_lim_.rbegin();it!=trail_lim_.rend();++it)guard.push_back(-trail_.at(*it));
+        for(std::size_t i=0;i<r.proof.size();++i){
+            if(guard.empty()&&i+1==r.proof.size())break;
+            auto lemma=guard;lemma.insert(lemma.end(),r.proof[i].begin(),r.proof[i].end());
+            log_clause(lemma);++stats_.component_proof_records;
+        }
+        ++stats_.component_lemmas;
+        if(!guard.empty())++stats_.component_conditional_lemmas;
+        const int lbd=guard.empty()?0:compute_lbd(guard);
+        const int cid=add_clause(guard,true,lbd);++stats_.learnt_clauses;
+        return cid;
+    }
+    if(!complete)return -1;
+    output.model.resize(static_cast<std::size_t>(nvars_));
+    for(int v=1;v<=nvars_;++v)output.model[static_cast<std::size_t>(v-1)]=assigns_[static_cast<std::size_t>(v)]==1?v:-v;
+    for(int l:witness)output.model[static_cast<std::size_t>(var(l)-1)]=l;
+    output.result=SolveResult::Sat;++stats_.component_models;
+    return -1;
 }
 
 int Solver::pick_branch_lit() {
@@ -1590,6 +1656,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     break;
                 }
 
+                if(conflict==-1&&config_.residual_component_solve){
+                    conflict=try_components(output);
+                    if(output.result==SolveResult::Sat)break;
+                }
                 if (conflict >= 0) {
                     ++stats_.conflicts;
                     ++conflicts_since_restart_;

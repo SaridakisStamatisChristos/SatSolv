@@ -1,9 +1,12 @@
-name: SatSolv-X exact conflict analysis gate
+name: SatSolv-X M6 conditional component solving gate
 on:
   push:
     branches: ['research/satsolv-x-qualification']
     paths:
       - 'include/satsolv/indexed_heap.hpp'
+      - 'include/satsolv/residual_components.hpp'
+      - 'src/main.cpp'
+      - 'tests/test_search.cpp'
       - 'include/satsolv/solver.hpp'
       - 'src/solver_v2.cpp'
       - 'tools/x_native_exact_gate.py'
@@ -12,8 +15,16 @@ on:
 permissions:
   contents: read
 env:
-  BASE: 56cc7d1b72db977027dcfa5416e36f52dc48720d
+  BASE: 0c5132e84f7727d60fce3035abbdc80aaf782bd0
 jobs:
+  windows-native:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release --target satsolv satsolv_search_tests -j2
+      - run: ctest --test-dir build -C Release -R "^search$" --output-on-failure
   trace:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -38,7 +49,7 @@ jobs:
           name: exact-trace
           path: trace.json
   retention:
-    needs: trace
+    needs: [trace,windows-native]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -70,7 +81,7 @@ jobs:
           name: retention-${{ matrix.shard }}
           path: result/
   pilot:
-    needs: trace
+    needs: [trace,windows-native]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -101,7 +112,7 @@ jobs:
           path: result/
   aggregate:
     if: always() && !cancelled()
-    needs: [retention,pilot,trace]
+    needs: [retention,pilot,trace,windows-native]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
