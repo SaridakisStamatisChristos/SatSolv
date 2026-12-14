@@ -10,6 +10,7 @@ namespace satsolv {
 SolveOutput solve_portfolio(const Formula& formula,const SolverConfig& config,unsigned requested,
     const std::optional<std::filesystem::path>& proof_path){
     if(requested<1||requested>8)throw std::invalid_argument("threads must be in 1..8");
+    if(requested==1){auto r=Solver(config).solve(formula,proof_path);r.stats.portfolio_threads=1;return r;}
     // Reserve room for the original formula and transient allocations.
     // The external process cap, not this estimate, remains authoritative.
     constexpr std::uint64_t budget=1536ULL*1024*1024;

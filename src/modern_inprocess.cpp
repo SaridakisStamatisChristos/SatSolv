@@ -40,6 +40,7 @@ int Solver::root_inprocess(std::vector<Elimination>& extension){
     auto reduced=eliminate_bounded(snapshot,std::min<std::uint64_t>(config_.eliminate_budget,500000),
         [this](const std::vector<int>& c){log_clause(c);},stop,true,workspace/2);
     if(!reduced.applied||stop())return timed_out()?-2:-1;
+    if(reduced.formula.clauses.size()==1&&reduced.formula.clauses[0].empty())return add_clause({},false);
     if(reduced.eliminations.empty()&&!reduced.subsumed&&!reduced.ssr_removed)return -1;
     std::vector<std::uint8_t> removed(static_cast<std::size_t>(nvars_)+1,0);
     for(const auto& e:reduced.eliminations)removed[static_cast<std::size_t>(e.variable)]=1;

@@ -57,12 +57,13 @@ int ipasir_solve(void* solver){
         c.deep_minimize=true;c.binary_minimize=true;
         if(s->terminate)c.stop_requested=[s](){return s->terminate(s->terminate_state)!=0;};
         c.learned_callback=[&](const std::vector<int>& row){
-            if(assumptions.size()>64||row.size()>64-assumptions.size())return;
+            const bool small=assumptions.size()<=64&&row.size()<=64-assumptions.size();
+            if(!small&&!s->learn)return;
             auto guard=row;
             for(int a:assumptions)guard.push_back(-a);
             std::sort(guard.begin(),guard.end());guard.erase(std::unique(guard.begin(),guard.end()),guard.end());
             for(int l:guard)if(std::binary_search(guard.begin(),guard.end(),-l))return;
-            if(s->learned.size()<4096&&guard.size()<=262144-s->cache_literals){
+            if(guard.size()<=64&&s->learned.size()<4096&&guard.size()<=262144-s->cache_literals){
                 const auto [it,inserted]=s->learned.insert(guard);
                 if(inserted)s->cache_literals+=it->size();
             }
