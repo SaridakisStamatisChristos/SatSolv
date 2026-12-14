@@ -6,7 +6,6 @@
 #include "satsolv/congruence.hpp"
 #include "satsolv/strengthen.hpp"
 #include "satsolv/adaptive_search.hpp"
-#include "satsolv/residual_components.hpp"
 
 #include <chrono>
 #include <array>
@@ -82,7 +81,6 @@ struct SolverConfig {
     bool local_walk = false;
     bool specialized_hotpath=false, walk_tick_trigger=false, walk_reduced=false;
     bool x_restarts=false, x_branch=false, x_cooperate=false, x_retention=false, x_inprocess=false;
-    bool residual_component_solve=false;
     bool x_no_feedback=false; // causal ablation only; preserve walker work accounting
     std::uint64_t x_walk_decision_gap=0; // 0 preserves conflict-only cadence
     std::uint32_t compact_gc_clauses=8192;
@@ -113,8 +111,6 @@ struct SolverStats {
     double solve_seconds = 0.0;
     std::uint64_t compact_path=0, compact_input_clauses=0, compact_input_literals=0, compact_storage_bytes=0, compact_lucky_attempts=0, compact_lucky_success=0;
     std::uint64_t compact_gc_cycles=0, compact_gc_literals=0, compact_minimized_literals=0, compact_storage_stop=0, proof_budget_stop=0;
-    std::uint64_t component_attempts=0, component_scan_work=0, component_search_work=0, component_trials=0;
-    std::uint64_t component_cache_hits=0, component_models=0, component_lemmas=0, component_conditional_lemmas=0, component_proof_records=0;
     std::uint64_t hybrid_route=0, hybrid_estimated_bytes=0, compact_parse_ns=0, compact_probe_ns=0;
     std::array<std::uint64_t, static_cast<std::size_t>(ProfilePhase::Count)> profile_ns{};
     std::uint64_t profile_clock_switches = 0;
@@ -337,9 +333,6 @@ private:
     int split_probe_database(std::uint64_t budget);
     void cancel_until(int level);
     int pick_branch_lit();
-    component_detail::Cache component_cache_;
-    std::uint64_t next_component_decision_=0;
-    int try_components(SolveOutput& output);
     void bump_variable(int variable);
     void decay_activities();
     void rescale_activities();

@@ -11,39 +11,6 @@
 
 namespace satsolv {
 struct SolverSearchTestAccess {
-    static void component_integration(){
-        SolverConfig cfg;cfg.residual_component_solve=true;cfg.congruence=false;
-        Solver solver(cfg);solver.reset(40);
-        solver.start_time_=std::chrono::steady_clock::now();
-        // A connected root formula separates only after decision +1.
-        for(int x:{-2,2})for(int y:{-3,3})solver.add_clause({-1,x,y},false);
-        for(int v=4;v<40;v+=2)solver.add_clause({-1,v,v+1},false);
-        assert(solver.propagate()==-1);
-        SolveOutput out;
-        assert(solver.try_components(out)==-1&&out.result==SolveResult::Unknown);
-        solver.trail_lim_.push_back(solver.trail_.size());++solver.stats_.decisions;
-        assert(solver.enqueue(1,-1)&&solver.propagate()==-1);
-        const int conflict=solver.try_components(out);
-        assert(conflict>=0&&solver.stats_.component_conditional_lemmas==1);
-        std::vector<int> learned;int backtrack=-1;
-        solver.analyze(conflict,learned,backtrack);
-        assert(learned==std::vector<int>{-1}&&backtrack==0);
-        solver.cancel_until(backtrack);
-        const int learned_id=solver.add_clause(learned,true,1);
-        assert(solver.enqueue(-1,learned_id)&&solver.propagate()==-1);
-        // Same solver object must not retain old cache/attempt state.
-        Formula f;f.variables=40;
-        for(int v=1;v<40;v+=2)f.clauses.push_back({v,v+1});
-        const auto first=solver.solve(f);
-        assert(first.result==SolveResult::Sat&&first.stats.component_models==1);
-        assert(first.stats.component_lemmas==0);
-        for(const auto& c:f.clauses){
-            bool ok=false;for(int l:c)ok|=first.model[static_cast<std::size_t>(l-1)]==l;
-            assert(ok);
-        }
-        const auto second=solver.solve(f);
-        assert(second.model==first.model&&second.stats.component_cache_hits==0&&second.stats.component_attempts==1);
-    }
     static std::vector<int> quotient_reach_witness(){
         SolverConfig config;config.reach_minimize=true;config.quotient_reach=true;
         config.reach_minimize_start=0;config.reach_minimize_budget=96;
@@ -578,55 +545,7 @@ static void specialized_heap_invariants() {
         }
     }
 }
-static void component_oracle(){
-    using namespace satsolv::component_detail;
-    std::mt19937 rng(0x434f4d50);Cache cache;std::uint64_t sat=0,unsat=0;
-    for(int i=0;i<3000;++i){
-        const int n=2+static_cast<int>(rng()%7);
-        CNF cnf;
-        for(int j=0,m=1+static_cast<int>(rng()%45);j<m;++j){
-            std::vector<int> c;std::set<int> used;
-            for(int k=0,w=1+static_cast<int>(rng()%3);k<w;++k){
-                const int v=1+static_cast<int>(rng()%static_cast<unsigned>(n));
-                if(used.insert(v).second)c.push_back((rng()&1U)?v:-v);
-            }
-            cnf.push_back(c);
-        }
-        bool expected=false;
-        for(unsigned mask=0;mask<(1U<<n);++mask){
-            bool all=true;
-            for(const auto& c:cnf){bool ok=false;for(int l:c)ok|=(((mask>>(variable(l)-1))&1U)!=0)==(l>0);all&=ok;}
-            if(all){expected=true;break;}
-        }
-        std::uint64_t work=0,hits=0;cache.clear();
-        const auto r=cache.solve(cnf,work,hits);
-        assert(r.truth==(expected?Truth::Sat:Truth::Unsat));
-        if(expected){
-            ++sat;for(const auto& c:cnf){bool ok=false;for(int l:c)ok|=std::find(r.model.begin(),r.model.end(),l)!=r.model.end();assert(ok);}
-        }else{
-            ++unsat;auto db=cnf;assert(!r.proof.empty()&&r.proof.back().empty());
-            for(const auto& c:r.proof){assert(rup(db,c,n));db.push_back(c);}
-            const int g=n+1;db=cnf;for(auto& c:db)c.push_back(g);
-            for(auto c:r.proof){c.push_back(g);assert(rup(db,c,n+1));db.push_back(c);}
-        }
-        if(r.proof.size()<=128){
-            std::reverse(cnf.begin(),cnf.end());for(auto& c:cnf)std::reverse(c.begin(),c.end());
-            const auto reused=cache.solve(cnf,work,hits);assert(hits==1&&reused.truth==r.truth&&reused.model==r.model&&reused.proof==r.proof);
-        }
-        assert(work<=search_cap);
-    }
-    assert(sat&&unsat);
-    auto groups=partition(8,{{1,-2},{3,4},{-4,5},{2,6}});
-    assert(groups.size()==2);
-    groups=partition(8,{{1,-2},{3,4},{-4,5},{2,6},{-1,5}});
-    assert(groups.size()==1);
-    std::uint64_t work=search_cap,hits=0;
-    assert(cache.solve({{1,2}},work,hits).truth==Truth::Unknown&&work==search_cap);
-    std::cout<<"PASS 3000 independent component truth/RUP/cache checks\n";
-}
 int main() {
-    component_oracle();
-    satsolv::SolverSearchTestAccess::component_integration();
     specialized_heap_invariants();
     {
         satsolv::AdaptiveSearch x;
