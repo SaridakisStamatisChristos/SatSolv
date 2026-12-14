@@ -69,7 +69,7 @@ def execute(cmd,cwd,seconds,stdout,stderr):
     def tail(path):
         with path.open('rb') as f:
             f.seek(max(0,path.stat().st_size-16384));return f.read().decode(errors='replace')
-    return {'command':list(map(str,cmd)),'exit_code':p.returncode,'timed_out':timed,'elapsed':elapsed,'peak_rss_kib':usage.ru_maxrss,'rss_scope':'wait4 rusage plus sampled process-group lower bounds','sampled_group_rss_kib':group_peak,'sampled_largest_member_rss_kib':member_peak,'rss_samples':samples,'max_sampled_members':member_count,'stdout_sha256':digest(stdout),'stderr_sha256':digest(stderr),'stdout_bytes':stdout.stat().st_size,'stderr_bytes':stderr.stat().st_size,'stderr_tail':tail(stderr)}
+    return {'command':list(map(str,cmd)),'exit_code':p.returncode,'timed_out':timed,'elapsed':elapsed,'cpu_user_seconds':usage.ru_utime,'cpu_system_seconds':usage.ru_stime,'cpu_seconds':usage.ru_utime+usage.ru_stime,'peak_rss_kib':usage.ru_maxrss,'rss_scope':'wait4 rusage plus sampled process-group lower bounds','sampled_group_rss_kib':group_peak,'sampled_largest_member_rss_kib':member_peak,'rss_samples':samples,'max_sampled_members':member_count,'stdout_sha256':digest(stdout),'stderr_sha256':digest(stderr),'stdout_bytes':stdout.stat().st_size,'stderr_bytes':stderr.stat().st_size,'stderr_tail':tail(stderr)}
 
 def statuses(path):
     with path.open('rb') as f:return [line.strip().decode('ascii','replace') for line in f if line.startswith(b's ')]

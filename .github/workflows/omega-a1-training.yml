@@ -1,0 +1,54 @@
+name: Omega A1 training attribution
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'tools/omega_a1_training.py'
+      - 'benchmarks/omega-a1-training.json'
+      - '.github/workflows/omega-a1-training.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [0,1,2,3,4,5]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build --target satsolv -j2
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o /tmp/lrat-check
+          python3 tools/lrat_checker_check.py /tmp/lrat-check
+          taskset -c "$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')" python3 tools/omega_a1_training.py run --slot ${{ matrix.slot }} --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-a1-training-${{ matrix.slot }}
+          path: result.json
+          if-no-files-found: warn
+  aggregate:
+    runs-on: ubuntu-24.04
+    needs: profile
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: omega-a1-training-*
+          path: evidence
+      - run: python3 tools/omega_a1_training.py aggregate --input evidence --output summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-a1-training-summary
+          path: summary.json
+          if-no-files-found: warn

@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "experiment": "OMEGA-A1-002",
+  "selection": "first six distinct training families in frozen manifest order excluding all pilot training families; first row per family; no result-based selection",
+  "solver_source": "b4d71d2e45e678c465c5a934f7d1bb7efc12ecae",
+  "seed": 1,
+  "repetitions": 2,
+  "solver_internal_seconds": 8,
+  "solver_outer_seconds": 20,
+  "checker_seconds": 300,
+  "qualification": false,
+  "rows": [
+    {
+      "isohash2": "aeed04658ca4bdf1",
+      "gbd_hash": "35e0b5a19c88961d98dd806e805759f4",
+      "author": "oertel",
+      "family": "count",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "58da24f22f0f4339",
+      "gbd_hash": "932e2329dd1efeafe7151a0ebf3a343f",
+      "author": "yalun",
+      "family": "multiplier-circuit-miters",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "013119c5d646fe56",
+      "gbd_hash": "71849248b47db583f56e77f55f31e525",
+      "author": "zheng",
+      "family": "exam-scheduling",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "cba0af3d1893be93",
+      "gbd_hash": "a78606fdfd6cf6ee8358bd35fa833be6",
+      "author": "heule",
+      "family": "allowable-seqence",
+      "expected": "unknown",
+      "split": "train"
+    },
+    {
+      "isohash2": "63a3c7893a081b81",
+      "gbd_hash": "8caa9b4b72b5f1782fe4554980978cbc",
+      "author": "heule",
+      "family": "boxfolding",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "143f5eb94eead552",
+      "gbd_hash": "b76b9699c2deb74dd9b4a99a05179acd",
+      "author": "soos",
+      "family": "cryptography",
+      "expected": "unsat",
+      "split": "train"
+    }
+  ]
+}

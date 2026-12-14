@@ -15,14 +15,16 @@
         "src/compact_solver.cpp",
         "tools/omega_a1_check.py",
         ".github/workflows/omega-a1.yml",
-        "failed compile: run 49422213723 job 152125301486; repair R1"
+        "failed compile: run 49422213723 job 152125301486; repair R1",
+        "R1 b4d71d2e45e678c465c5a934f7d1bb7efc12ecae: 10/10 native tests, 16/16 paired tests, Windows build PASS; workflow 49422380352 artifact 16824727757",
+        "OMEGA-A1-002 preregistered training-only experiment: benchmarks/omega-a1-training.json, tools/omega_a1_training.py"
       ],
       "obligations": [
-        "Observe focused CI",
         "Profile representative training families under matched CPU budget",
         "Separate general local-search and preprocessing attribution",
         "Collect allocator and hardware-cache counters or report unavailable",
-        "Quantify instrumentation overhead"
+        "Quantify instrumentation overhead",
+        "Observe and reconcile training-only workflow; matched wall limits, actual CPU time recorded; exact CPU budget not imposed"
       ]
     },
     {
