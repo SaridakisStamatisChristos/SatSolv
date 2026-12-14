@@ -28,7 +28,10 @@ jobs:
       - name: Malformed DIMACS adversarial cases
         run: python3 tools/parser_adversarial.py build/satsolv
       - name: Python tool syntax
-        run: python3 -m py_compile tools/*.py
+        run: |
+          python3 -m py_compile tools/*.py
+          python3 tools/x2026_hybrid_m4_test.py
+          python3 tools/x_m4_policy_test.py
       - name: Fail-closed benchmark certification regression
         run: python3 tools/benchmark_fail_closed_check.py
       - name: Fail-closed benchmark internal-error regression

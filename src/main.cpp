@@ -325,7 +325,7 @@ int main(int argc, char** argv) {
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
             if (arg == "--experimental-x-hybrid") { hybrid = true; continue; }
-            if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap") compact_incompatible=true;
+            if (!arg.empty() && arg[0]=='-' && arg!="--proof" && arg!="--seed" && arg!="--time-limit" && arg!="--stats-json" && arg!="--stats" && arg!="--x-compact-gc-clauses" && arg!="--x-proof-byte-cap" && arg!="--profile-core") compact_incompatible=true;
             if (arg == "--x-compact-gc-clauses" || arg == "--x-proof-byte-cap" || arg == "--x-walk-decision-gap" || arg == "--walk-start-ticks" || arg == "--reach-minimize-start" || arg == "--reach-minimize-budget" || arg == "--split-probe-budget" || arg == "--split-probe-start" || arg == "--walk-budget" || arg == "--walk-start-conflicts" || arg == "--deep-minimize-budget" || arg == "--parity-budget" || arg == "--proof" || arg == "--seed" || arg == "--time-limit" || arg == "--stats-json" || arg == "--reduce-interval" || arg == "--vivify-budget" || arg == "--eliminate-budget" || arg == "--target-window" || arg == "--reason-bump-budget" || arg == "--search-warmup" || arg == "--search-warmup-seconds" || arg == "--strengthen-budget" || arg == "--bva-budget" || arg == "--bva-max-variables" || arg == "--probe-start" || arg == "--probe-budget") {
                 if (++i >= argc) throw std::invalid_argument("missing value for " + arg);
                 std::string value = argv[i];
@@ -449,6 +449,9 @@ int main(int argc, char** argv) {
                 config.x_cooperate=true;config.x_walk_decision_gap=131072;
             }
         }
+        // Profiling is diagnostic only. The packed lane currently has no
+        // exclusive phase instrumentation; its route and counters remain valid.
+        if(compact&&config.profile_core&&!hybrid)throw std::invalid_argument("compact phase profiling is unavailable");
         double parse_seconds=0.0;
         satsolv::SolveOutput result=[&](){
             if(compact)return satsolv::solve_compact(input,config,proof);

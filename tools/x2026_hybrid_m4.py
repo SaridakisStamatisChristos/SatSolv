@@ -117,14 +117,18 @@ def prepare_official(a,root,out):
         if r['status']=='SMOKE_VERIFIED':entries[e['directory']]=e
     return entries
 
-def observation(a,name,entries,root,item,cnf,work):
+def observation(a,name,entries,root,item,cnf,work,*,profile=False,diagnostic=False):
+    # Diagnostics deliberately reserve finalization time; competitive limits unchanged.
+    require(not (profile or diagnostic) or name=='hybrid','profiling only supported for Hybrid diagnostics')
+    solver_seconds=8 if profile or diagnostic else SEC
+    outer_seconds=20 if profile or diagnostic else SEC
     native=name in NATIVE;proof=work/'proof.out';statsfile=work/'stats.json';log=work/'stdout.txt'
     require(not proof.exists(),'stale proof')
     if native:
         flags=(SPEC['native_flags']+(SPEC['scheduler_extra'] if name=='scheduler' else []) if name in ('x','scheduler') else
                ['--experimental-x-'+name] if name in ('compact','hybrid') else [])
-        flags=flags+['--x-proof-byte-cap',str(CAP)]
-        cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(SEC),'--seed','1',*flags];cwd=work;decl='drat'
+        flags=flags+['--x-proof-byte-cap',str(CAP)]+(['--profile-core'] if profile else [])
+        cmd=[a.binary,cnf,'--proof',proof,'--stats-json',statsfile,'--time-limit',str(solver_seconds),'--seed','1',*flags];cwd=work;decl='drat'
     else:
         if name not in entries:return {'name':name,'result':'ERROR','verified':False,'eligible':False,'issue_kind':'comparator_preflight_failed','issue':'official build/smoke not qualified'}
         e=entries[name];src=root/e['author']/name/'src';decl,script,adapter=ADAPTERS[(e['author'],name)]
@@ -133,20 +137,41 @@ def observation(a,name,entries,root,item,cnf,work):
         else:
             for exe in ('satsuma','kissat'):(work/exe).symlink_to((src/exe).resolve())
             cmd=['bash',src/'run.sh',cnf];cwd=work
-    rec=execute(cmd,cwd,SEC,log,work/'stderr.txt')
+    rec=execute(cmd,cwd,outer_seconds,log,work/'stderr.txt')
     rec.update(name=name,verified=False,eligible=False,result='ERROR',issue=None,issue_kind=None,
                proof_bytes=proof.stat().st_size if proof.is_file() and not proof.is_symlink() else 0)
     def fail(kind,detail):
         rec.update(issue_kind=kind,issue=detail);return rec
     st=statuses(log);rec['status_lines']=st
     definitive=any(x in ('s SATISFIABLE','s UNSATISFIABLE') for x in st)
-    stats={}
-    if native and statsfile.is_file():
-        try:stats=json.loads(statsfile.read_text());rec['stats']=stats
-        except (ValueError,OSError) as exc:return fail('telemetry_error',str(exc))
+    stats={};telemetry_error=None
+    if native:
+        rec['telemetry_state']='missing'
+        if statsfile.is_file() and not statsfile.is_symlink():
+            try:
+                rec['telemetry_bytes']=statsfile.stat().st_size
+                # The native schema is a small JSON object. Bound diagnostic reads.
+                if rec['telemetry_bytes']>1024*1024:raise ValueError('oversized native telemetry')
+                rec['telemetry_sha256']=digest(statsfile)
+                stats=json.loads(statsfile.read_text())
+                if not isinstance(stats,dict) or not stats:raise ValueError('invalid native telemetry object')
+                rec['stats']=stats;rec['telemetry_state']='complete'
+            except (ValueError,OSError) as exc:
+                stats={};telemetry_error=str(exc);rec['telemetry_state']='invalid'
+                rec['telemetry_diagnostic']=telemetry_error
     if rec['proof_bytes']>CAP:return fail('resource_violation','proof byte ceiling exceeded')
+    # A kill at the external deadline may interrupt open/write/close of stats.
+    # It cannot establish SAT/UNSAT. Preserve incomplete telemetry metadata,
+    # charge full PAR2 and require the actual deadline kill, not any crash.
     if rec['timed_out'] and not definitive:
+        if native and (rec['exit_code']!=-signal.SIGKILL or st not in ([],['s UNKNOWN'])):
+            return fail('invalid_timeout_exit','unexpected exit/status at deadline')
+        if native and rec.get('telemetry_bytes',0)>1024*1024:return fail('resource_violation','oversized native telemetry')
+        if native and (rec['proof_bytes']==CAP or 'bad_alloc' in rec['stderr_tail'] or 'out of memory' in rec['stderr_tail'].lower()):
+            return fail('resource_error','resource failure at deadline')
         rec['result']='TIMEOUT';return rec
+    # Successful or definitive completion still requires complete telemetry.
+    if telemetry_error is not None:return fail('telemetry_error',telemetry_error)
     if st==['s UNKNOWN'] and rec['exit_code']==0:
         if native and not stats:return fail('telemetry_error','missing native UNKNOWN stats')
         if native and stats.get('proof_bytes')!=rec['proof_bytes']:return fail('telemetry_error','proof accounting mismatch')
@@ -187,7 +212,7 @@ def observation(a,name,entries,root,item,cnf,work):
     if result=='UNSAT' and proof.is_file() and not proof.is_symlink():
         rec['proof_sha256']=digest(proof)
     ok,detail=verify(a,'SAT' if result=='SAT' else decl,cnf,log,proof,stats,work)
-    rec.update(verified=ok,verification=detail,verification_seconds=detail.get('elapsed'),eligible=ok and exit_ok and rec['elapsed']<=SEC)
+    rec.update(verified=ok,verification=detail,verification_seconds=detail.get('elapsed'),eligible=ok and exit_ok and rec['elapsed']<=outer_seconds)
     if not ok:
         kind=('verification_timeout' if detail.get('timed_out') else
               'certificate_compatibility_unresolved' if result=='UNSAT' and decl in ('dpr','grat') else 'verification_failure')
