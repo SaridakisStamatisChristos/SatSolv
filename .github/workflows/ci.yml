@@ -55,7 +55,9 @@ jobs:
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
       - name: Compact and Hybrid native regression certification
         run: |
-          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o /tmp/lrat-check
+          python3 tools/lrat_checker_check.py /tmp/lrat-check
           python3 tools/x_compact_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output x-compact-check.json
           python3 tools/x_hybrid_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output x-hybrid-check.json --failure-dir hybrid-counterexample
       - name: X original-model and DRAT certification
@@ -164,7 +166,9 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
-          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o /tmp/lrat-check
+          python3 tools/lrat_checker_check.py /tmp/lrat-check
       - name: Compact and Hybrid under ASan and UBSan
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1

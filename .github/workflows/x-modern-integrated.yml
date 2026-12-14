@@ -9,6 +9,8 @@ on:
       - 'tests/test_ipasir.cpp'
       - 'CMakeLists.txt'
       - 'tools/modern_check.py'
+      - 'tools/prepare_lrat_checker.py'
+      - 'tools/lrat_checker_check.py'
       - 'tools/x_modern_integrated_screen.py'
       - '.github/workflows/x-modern-integrated.yml'
   workflow_dispatch:
@@ -28,14 +30,22 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
-          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o /tmp/lrat-check
+      - name: Independent checker regression
+        run: |
+          python3 tools/lrat_checker_check.py /tmp/lrat-check
+          cc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie /tmp/satsolv-lrat-check.c -o /tmp/lrat-check-asan
+          ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 python3 tools/lrat_checker_check.py /tmp/lrat-check-asan
       - run: ctest --test-dir build -R '^(modern|ipasir)$' --output-on-failure
       - run: python3 tools/modern_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --compression --output modern-certified.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: modern-certified
-          path: modern-certified.json
+          path: |
+            modern-certified.json
+            modern-failure/
   windows:
     runs-on: windows-latest
     timeout-minutes: 35
@@ -64,7 +74,8 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
-          cc -O2 -DNDEBUG /tmp/drat-trim/lrat-check.c -o /tmp/lrat-check
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o /tmp/lrat-check
       - run: python3 tools/x_modern_integrated_screen.py run --case "$CASE" --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output result.json
       - uses: actions/upload-artifact@v4
         if: always()

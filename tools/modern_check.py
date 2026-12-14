@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent integrated-modernization truth, model, proof and input checks."""
-import argparse,gzip,json,lzma,random,tempfile
+import argparse,gzip,json,lzma,random,tempfile,shutil
 from pathlib import Path
 import benchmark
 from exhaustive_check import truth,write_cnf
@@ -22,11 +22,19 @@ def main():
         def run(path,expected,flags,label):
             proof.unlink(missing_ok=True);stats.unlink(missing_ok=True)
             r=benchmark.run_cmd([str(a.binary),str(path),'--proof',str(proof),'--stats-json',str(stats),*flags],60,memory)
-            require(not r['timed_out'] and not r['crashed'] and r['exit_code']==(10 if expected else 20),f'{label}: wrong result {r}')
-            st=json.loads(stats.read_text());require(st['proof_bytes']==proof.stat().st_size,'proof accounting')
-            if expected:ok,detail=benchmark.verify_sat(checker,cnf,r['stdout'],root)
-            else:ok,detail=verify_native_unsat(a.drat_trim,a.lrat_check,cnf,proof,120,st,st.get('hybrid_route')==1)
-            require(ok,f'{label}: certificate failed {detail}')
+            st={};detail={}
+            try:
+                require(not r['timed_out'] and not r['crashed'] and r['exit_code']==(10 if expected else 20),f'{label}: wrong result {r}')
+                st=json.loads(stats.read_text());require(st['proof_bytes']==proof.stat().st_size,'proof accounting')
+                if expected:ok,detail=benchmark.verify_sat(checker,cnf,r['stdout'],root)
+                else:ok,detail=verify_native_unsat(a.drat_trim,a.lrat_check,cnf,proof,120,st,st.get('hybrid_route')==1)
+                require(ok,f'{label}: certificate failed {detail}')
+            except Exception:
+                failure=a.output.parent/'modern-failure';failure.mkdir(parents=True,exist_ok=True)
+                for source,name in ((cnf,'original.cnf'),(proof,'proof'),(stats,'stats.json')):
+                    if source.is_file():shutil.copyfile(source,failure/name)
+                (failure/'failure.json').write_text(json.dumps(dict(label=label,flags=flags,expected=expected,run=r,stats=st,verification=detail),indent=2,default=str))
+                raise
             rows.append(dict(label=label,flags=flags,sat=expected,stats=st,verified=True))
             return st
         fixtures=[(0,[]),(0,[[]]),(3,[[1,2],[1,2,3],[-1,2,3],[-3,1]]),
