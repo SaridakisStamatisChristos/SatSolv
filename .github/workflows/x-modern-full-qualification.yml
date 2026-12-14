@@ -1,0 +1,132 @@
+name: SatSolv-X full Modern Linear qualification
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - '.github/workflows/x-modern-full-qualification.yml'
+      - 'tools/x_modern_full_qualification.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  certify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zlib1g-dev liblzma-dev
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_REQUIRE_COMPRESSION=ON -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build -j2
+          ctest --test-dir build --output-on-failure
+          mkdir qualification
+          cp build/satsolv qualification/satsolv
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o qualification/drat-trim
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o qualification/lrat-check
+          python3 tools/lrat_checker_check.py qualification/lrat-check
+          python3 tools/modern_check.py --binary qualification/satsolv --drat-trim qualification/drat-trim --lrat-check qualification/lrat-check --compression --output qualification/modern-certified.json
+          python3 tools/x_modern_full_qualification.py pin --bundle qualification
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualification-bundle
+          path: qualification/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: qualification-counterexample
+          path: qualification/modern-failure/
+          if-no-files-found: ignore
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release --target satsolv_modern_tests satsolv_ipasir_tests -j2
+      - run: ctest --test-dir build -C Release -R '^(modern|ipasir)$' --output-on-failure
+  retention:
+    needs: [certify,windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualification-bundle
+          path: qualification
+      - run: chmod +x qualification/satsolv qualification/drat-trim qualification/lrat-check
+      - run: python3 tools/x_modern_full_qualification.py prepare --shard "$SHARD" --manifest shard.json
+      - run: python3 tools/fetch_benchmarks.py --manifest shard.json --dest benchmarks/cache
+      - run: python3 tools/x_modern_full_qualification.py run --suite retention --shard "$SHARD" --cache benchmarks/cache --bundle qualification --output result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retention-${{ matrix.shard }}
+          path: result.json
+          if-no-files-found: warn
+  pilot:
+    needs: [certify,windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ['043c91001968a1fbd1ef419540fcb396', '01d6fa8efd18ebfecd06af408958477b', 'fe776dd02d74e0d68a3e3fc3f9d934de', 'bf8c8761003704e761ce36db6665f741', '80bb5209e88def5643bf5593320b104f', 'f554b55356a5e0ed39dbf8c1030ebce0', 'de3440b67769e7af00e58ec9cce9847b', 'a60a138325ac9c88ab293ec0c801a95c']
+    env:
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualification-bundle
+          path: qualification
+      - run: chmod +x qualification/satsolv qualification/drat-trim qualification/lrat-check
+      - run: python3 tools/x_modern_full_qualification.py run --suite pilot --case "$CASE" --bundle qualification --output result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pilot-${{ matrix.case }}
+          path: result.json
+          if-no-files-found: warn
+  aggregate:
+    needs: [retention,pilot,certify,windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qualification-bundle
+          path: qualification
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: retention-*
+          path: evidence
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pilot-*
+          path: evidence
+      - run: python3 tools/x_modern_full_qualification.py aggregate --bundle qualification --directory evidence --output summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-modern-qualification-summary
+          path: summary.json
+  performance-gate:
+    needs: aggregate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-modern-qualification-summary
+      - run: python3 tools/x_modern_full_qualification.py gate --summary summary.json
