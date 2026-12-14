@@ -185,6 +185,37 @@ struct SolverSearchTestAccess {
     // Independent scalar-value BCP versus specialized cached and uncached
     // assignment paths: compare the full observable search state, including
     // conflict selection, reason references, watcher movement and budget stop.
+    // The lower-level literal -5 is removed by minimization. Clearing
+    // marks from the *minimized* clause would leak its mark into the next
+    // conflict. Repeat the same valid two-level implication DAG to detect it.
+    static void uip_cleanup_before_minimization() {
+        for (bool specialized : {false,true}) {
+            SolverConfig config;
+            config.specialized_hotpath=specialized;
+            config.fast_core=true;
+            Solver solver(config);solver.reset(5);
+            const int lower=solver.add_clause({-1,5},false);
+            const int left=solver.add_clause({-2,3},false);
+            const int right=solver.add_clause({-2,4},false);
+            const int conflict=solver.add_clause({-1,-5,-3,-4},false);
+            for (int repeat=0;repeat<32;++repeat) {
+                solver.trail_lim_.push_back(solver.trail_.size());
+                assert(solver.enqueue(1,-1));assert(solver.enqueue(5,lower));
+                solver.trail_lim_.push_back(solver.trail_.size());
+                assert(solver.enqueue(2,-1));
+                assert(solver.enqueue(3,left));assert(solver.enqueue(4,right));
+                std::vector<int> learnt;int backtrack=-1;
+                solver.analyze(conflict,learnt,backtrack);
+                assert((learnt==std::vector<int>{-2,-1})&&backtrack==1);
+                assert(std::all_of(solver.analyze_seen_.begin(),solver.analyze_seen_.end(),
+                                   [](auto mark){return mark==0;}));
+                solver.cancel_until(0);
+                assert(solver.trail_.empty());
+                for(const auto& c:solver.clauses_)assert(c.reason_refs==0);
+            }
+        }
+    }
+
     static void propagation_assignment_equivalence() {
         std::mt19937 rng(0x424350);
         for (bool cached : {false,true}) {
@@ -543,6 +574,7 @@ int main() {
     satsolv::SolverSearchTestAccess::root_probing();
     satsolv::SolverSearchTestAccess::literal_cache_invariants();
     satsolv::SolverSearchTestAccess::propagation_assignment_equivalence();
+    satsolv::SolverSearchTestAccess::uip_cleanup_before_minimization();
     satsolv::SolverConfig config; config.rank_lbd = config.dynamic_lbd = true;
     bool rejected = false;
     try { satsolv::Solver solver(config); } catch (const std::invalid_argument&) { rejected = true; }

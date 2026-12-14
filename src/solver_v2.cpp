@@ -126,14 +126,10 @@ void Solver::reset(int variables) {
     clause_inc_ = 1.0;
 
     analyze_seen_.assign(static_cast<std::size_t>(variables + 1), 0);
-    analyze_touched_.clear();
-    analyze_touched_.reserve(256);
     level_marks_.assign(static_cast<std::size_t>(variables + 1), 0);
     level_epoch_ = 0;
     literal_marks_.assign(static_cast<std::size_t>(2 * variables), 0);
     literal_epoch_ = 0;
-    minimize_scratch_.clear();
-    minimize_scratch_.reserve(64);
     reach_queue_.clear();reach_marks_.clear();reach_epoch_=0;
     if(config_.reach_minimize&&config_.reach_minimize_budget&&!config_.quotient_reach){
         reach_marks_.assign(static_cast<std::size_t>(2*variables),0);
@@ -947,9 +943,9 @@ void Solver::minimize_clause(std::vector<int>& clause) {
         literal_marks_[static_cast<std::size_t>(lit_index(lit))] = literal_epoch_;
     }
 
-    minimize_scratch_.clear();
-    if (minimize_scratch_.capacity() < clause.size()) minimize_scratch_.reserve(clause.size());
-    minimize_scratch_.push_back(clause[0]);
+    // Stable in-place filtering. out never exceeds i; unread suffix and
+    // literal membership marks are independent of the overwritten prefix.
+    std::size_t kept = 1;
     std::uint64_t deep_budget=config_.deep_minimize?config_.deep_minimize_budget:0;
 
     for (std::size_t i = 1; i < clause.size(); ++i) {
@@ -982,15 +978,18 @@ void Solver::minimize_clause(std::vector<int>& clause) {
         if (removable) {
             literal_marks_[static_cast<std::size_t>(lit_index(q))] = 0;
         } else {
-            minimize_scratch_.push_back(q);
+            if (kept != i) clause[kept] = q;
+            ++kept;
         }
     }
+
+    clause.resize(kept);
 
     if (config_.binary_minimize) {
         std::uint64_t budget = config_.binary_minimize_budget;
         std::size_t out = 1;
-        for (std::size_t i = 1; i < minimize_scratch_.size(); ++i) {
-            const int q = minimize_scratch_[i];
+        for (std::size_t i = 1; i < clause.size(); ++i) {
+            const int q = clause[i];
             bool removable = false;
             for (const auto& edge : binary_watches_[static_cast<std::size_t>(lit_index(-q))]) {
                 if (budget == 0) break;
@@ -1002,24 +1001,23 @@ void Solver::minimize_clause(std::vector<int>& clause) {
             if (removable) {
                 literal_marks_[static_cast<std::size_t>(lit_index(q))] = 0;
                 ++stats_.binary_literals_removed;
-            } else minimize_scratch_[out++] = q;
+            } else clause[out++] = q;
         }
-        minimize_scratch_.resize(out);
+        clause.resize(out);
     }
     if(reach_policy_enabled()&&config_.reach_minimize_budget&&
-       stats_.conflicts>=config_.reach_minimize_start&&minimize_scratch_.size()>2){
+       stats_.conflicts>=config_.reach_minimize_start&&clause.size()>2){
         std::uint64_t budget=config_.reach_minimize_budget;
         std::size_t out=1;
-        for(std::size_t i=1;i<minimize_scratch_.size();++i){
-            const int q=minimize_scratch_[i];
+        for(std::size_t i=1;i<clause.size();++i){
+            const int q=clause[i];
             if(budget&&reach_redundant(q,budget)){
                 literal_marks_[static_cast<std::size_t>(lit_index(q))]=0;
                 ++stats_.reach_minimize_removed;
-            }else minimize_scratch_[out++]=q;
+            }else clause[out++]=q;
         }
-        minimize_scratch_.resize(out);
+        clause.resize(out);
     }
-    clause.assign(minimize_scratch_.begin(), minimize_scratch_.end());
 }
 
 void Solver::analyze(int conflict_clause, std::vector<int>& learnt, int& backtrack) {
@@ -1031,7 +1029,6 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
     ProfileScope profile(*this, ProfilePhase::Analysis);
     learnt.clear();
     learnt.push_back(0);
-    analyze_touched_.clear();
 
     int path_count = 0;
     int p = 0;
@@ -1074,7 +1071,6 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
             if (p != 0 && v == var(p)) continue;
             if (analyze_seen_[static_cast<std::size_t>(v)] != 0 || levels_[static_cast<std::size_t>(v)] == 0) continue;
             analyze_seen_[static_cast<std::size_t>(v)] = 1;
-            analyze_touched_.push_back(v);
             bump_variable(v);
             if (levels_[static_cast<std::size_t>(v)] == decision_level()) ++path_count;
             else learnt.push_back(q);
@@ -1091,6 +1087,12 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
     } while (path_count > 0);
 
     learnt[0] = -p;
+    // path_count equals the number of marked current-level variables.
+    // Every resolved pivot has already been cleared. At zero, the only
+    // remaining marks belong to the unminimized lower-level learned literals.
+    // Clear them before minimization can erase any of those literals.
+    for (std::size_t i = 1; i < learnt.size(); ++i)
+        analyze_seen_[static_cast<std::size_t>(var(learnt[i]))] = 0;
     minimize_clause(learnt);
     if constexpr(Extras)if (config_.reason_bump && search_active_) bump_reason_variables(learnt);
 
@@ -1107,7 +1109,6 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
         std::swap(learnt[1], learnt[best]);
     }
 
-    for (int v : analyze_touched_) analyze_seen_[static_cast<std::size_t>(v)] = 0;
 }
 
 bool Solver::clause_locked(int cid) const noexcept {

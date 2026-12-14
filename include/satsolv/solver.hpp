@@ -264,12 +264,10 @@ private:
     double clause_inc_ = 1.0;
 
     std::vector<std::uint8_t> analyze_seen_;
-    std::vector<int> analyze_touched_;
     std::vector<std::uint64_t> level_marks_;
     std::uint64_t level_epoch_ = 0;
     std::vector<std::uint64_t> literal_marks_;
     std::uint64_t literal_epoch_ = 0;
-    std::vector<int> minimize_scratch_;
     std::vector<int> reach_queue_;
     std::vector<std::uint64_t> reach_marks_;
     std::uint64_t reach_epoch_=0;

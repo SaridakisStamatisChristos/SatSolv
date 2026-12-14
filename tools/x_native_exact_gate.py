@@ -12,7 +12,7 @@ from exhaustive_check import truth
 from x_compact_check import pigeon
 from proof_formats import verify_native_unsat
 
-BASE='9f649db336c0ad6ebc8575e0b4a62635702b77b9'
+BASE='56cc7d1b72db977027dcfa5416e36f52dc48720d'
 FLAGS=['--experimental-x-hybrid']
 TIME_KEYS={'parse_seconds','solve_seconds','compact_parse_ns','compact_probe_ns','profile_ns'}
 def historical():
@@ -81,6 +81,11 @@ def trace(a):
             if i<12 or i>=80:
                 probe=['--no-congruence','--experimental-split-probe','--split-probe-start','1','--split-probe-budget','10000']
                 modes.extend([('fast',probe+['--experimental-fast-bcp']),('cache',probe+['--experimental-literal-cache'])])
+                minimize=['--no-congruence','--experimental-fast-core','--experimental-literal-cache',
+                          '--experimental-deep-minimize','--experimental-binary-minimize',
+                          '--experimental-reach-minimize','--reach-minimize-start','0']
+                modes.extend([('dynamic',minimize+['--experimental-dynamic-lbd','--experimental-recent-use']),
+                              ('rank',minimize+['--experimental-rank-lbd','--experimental-reason-bump'])])
             for mode,flags in modes:
               for seed in (1,2):
                 observations=[]
@@ -98,7 +103,7 @@ def trace(a):
                 require(observations[0]==observations[1],f'deterministic trace mismatch case {i}, mode {mode}, seed {seed}')
                 rows.append(dict(case=i,mode=mode,seed=seed,truth='SAT' if sat else 'UNSAT',proof_sha256=observations[0]['proof_sha256'],
                                  counters=observations[0]['counters']))
-    require(len(rows)==232,'trace coverage')
+    require(len(rows)==296,'trace coverage')
     save(a.output,{**p,'trace_pairs':len(rows),'rows':rows,'passed':True})
     print('PASS exact model/proof/counter traces',len(rows),'paired cases',flush=True)
 
@@ -130,8 +135,8 @@ def aggregate(a):
     require(benchmark.git_commit(Path.cwd())==a.commit,'harness pin')
     items,required,_=historical();pitems,_=pinned_rows();suites={'retention':[],'pilot':[]};all_docs=[]
     trace=json.loads((a.directory/'exact-trace'/'trace.json').read_text())
-    require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==232,'trace evidence')
-    expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
+    require(trace['baseline_commit']==BASE and trace['candidate_commit']==a.commit and trace['passed'] and trace['trace_pairs']==296,'trace evidence')
+    expected_trace={(i,m,s) for i in range(84) for m in (('hybrid','fast','cache','dynamic','rank') if i<12 or i>=80 else ('hybrid',)) for s in (1,2)}
     require({(x['case'],x['mode'],x['seed']) for x in trace['rows']}==expected_trace and len(trace['rows'])==len(expected_trace),'trace matrix')
     for kind,keys in [('retention',[str(i) for i in range(6)]),('pilot',[x['gbd_hash'] for x in pitems])]:
         for key in keys:

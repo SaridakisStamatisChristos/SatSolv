@@ -1,4 +1,4 @@
-name: SatSolv-X exact BCP assignment gate
+name: SatSolv-X exact conflict analysis gate
 on:
   push:
     branches: ['research/satsolv-x-qualification']
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 env:
-  BASE: 9f649db336c0ad6ebc8575e0b4a62635702b77b9
+  BASE: 56cc7d1b72db977027dcfa5416e36f52dc48720d
 jobs:
   trace:
     runs-on: ubuntu-24.04
