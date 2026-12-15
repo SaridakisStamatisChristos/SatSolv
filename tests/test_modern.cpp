@@ -96,6 +96,17 @@ struct SolverSearchTestAccess {
         assert(s.propagate()==-1&&s.value_lit(7)==1&&s.levels_[7]==0);
         assert(s.stats_.omega_replay_invalidations>0);
         s.cancel_until(0);assert(s.propagate()==-1&&s.value_lit(7)==1);
+        // Insert immediately after a certified rewind, without another
+        // cancellation. A fresh false watch must be reconsidered now.
+        decide(3);assert(s.propagate()==-1);
+        s.cancel_until(0);assert(s.qhead_>0);
+        s.add_clause({-1,8},false);assert(s.qhead_==0);
+        assert(s.propagate()==-1&&s.value_lit(8)==1);
+        decide(3);assert(s.propagate()==-1);
+        s.cancel_until(0);const auto prefix=s.qhead_;assert(prefix>0);
+        const int asserted=s.add_clause({9,-1},true,2,true);
+        assert(s.qhead_==prefix&&s.enqueue(9,asserted));
+        assert(s.propagate()==-1&&s.value_lit(9)==1);
         // No checkpoint may be created by an unfinished/budgeted pass.
         s.reset(12);s.add_clause({-1,3},false);
         decide(1);decide(2);assert(s.propagate()==-1&&s.levels_[3]==1);

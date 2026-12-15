@@ -71,7 +71,8 @@
       "evidence": [
         "OMEGA-A4-001 conservative epoch-scoped chronological replay frontier",
         "Native fixed-point oracle and randomized differential tests in tests/test_modern.cpp",
-        "tools/omega_a4_check.py independent native certificate matrix"
+        "tools/omega_a4_check.py independent native certificate matrix",
+        "A4 R1 adversarial attachment refinement: immediate rewind on nonasserting insertion, guarded asserting fast path and two direct witnesses"
       ],
       "obligations": [
         "Observe correctness and sanitizer CI",

@@ -204,7 +204,7 @@ void Solver::reset(int variables) {
     if(config_.rephase)original_phase_=best_phase_=saved_phase_;
 }
 
-int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
+int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd, bool asserting) {
     ProfileScope profile(*this, ProfilePhase::Insert);
     std::vector<int> normalized;
     const std::vector<int>* source = &input;
@@ -235,7 +235,15 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
     }
 
     // New constraints may have false watches inside a formerly closed prefix.
-    if(config_.omega_chrono_replay)omega_replay_barrier();
+    if(config_.omega_chrono_replay){
+        // Only the main CDCL insertion is explicitly followed by enqueue of
+        // its asserting literal. An arbitrary new attachment can make a
+        // previously processed watch relevant immediately, not just after
+        // another backtrack. Rewind for every nonasserting insertion.
+        const bool safe=asserting&&learnt&&!source->empty()&&value_lit(source->front())!=0&&
+            std::all_of(source->begin()+1,source->end(),[this](int l){return value_lit(l)==0;});
+        omega_replay_barrier(safe);
+    }
     const int cid = static_cast<int>(clauses_.size());
     Clause clause;
     clause.offset = literal_arena_.size();
@@ -331,7 +339,8 @@ void Solver::enqueue_unassigned(int lit, int reason) {
 // A newly attached/strengthened clause is the exception, so invalidate the
 // generation on insertion or reconstruction. Deletion and ID relocation
 // alone do not add constraints or move watched literals.
-void Solver::omega_replay_barrier() noexcept {
+void Solver::omega_replay_barrier(bool preserve_queue) noexcept {
+    if(!preserve_queue)qhead_=0;
     if(omega_replay_checkpoints_.empty())return;
     if(++omega_replay_epoch_==0){omega_replay_checkpoints_.clear();omega_replay_epoch_=1;}
     ++stats_.omega_replay_invalidations;
@@ -1865,7 +1874,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                         backtrack=decision_level()-1;++stats_.chrono_backtracks;
                     }
                     cancel_until(backtrack);
-                    const int learnt_id = add_clause(learnt, true, lbd);
+                    const int learnt_id = add_clause(learnt, true, lbd, true);
                     if (learnt_id < 0 || learnt_id >= static_cast<int>(clauses_.size())) {
                         throw std::logic_error("invalid learnt clause insertion");
                     }

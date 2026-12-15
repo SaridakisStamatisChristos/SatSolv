@@ -279,7 +279,7 @@ private:
     static constexpr std::size_t omega_replay_depth_limit_=65536;
     std::uint64_t omega_replay_epoch_=1;
     std::vector<ReplayCheckpoint> omega_replay_checkpoints_;
-    void omega_replay_barrier() noexcept;
+    void omega_replay_barrier(bool preserve_queue=false) noexcept;
     void omega_record_fixed_point();
     std::size_t omega_replay_prefix(int level,std::size_t boundary);
     std::vector<double> activity_;
@@ -378,7 +378,7 @@ private:
     int& clause_lit(Clause& clause, std::size_t index) noexcept;
 
     void reset(int variables);
-    int add_clause(const std::vector<int>& lits, bool learnt, int lbd = 0);
+    int add_clause(const std::vector<int>& lits, bool learnt, int lbd = 0, bool asserting=false);
     bool enqueue(int lit, int reason);
     void enqueue_unassigned(int lit, int reason);
     template<bool Cached> void enqueue_unassigned_impl(int lit, int reason);
