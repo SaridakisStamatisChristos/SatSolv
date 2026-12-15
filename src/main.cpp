@@ -143,6 +143,7 @@ void usage(std::ostream& os) {
           "  --telemetry          count propagation and heap events\n"
           "  --profile-core       exclusive native phase timings (diagnostic)\n"
           "  --omega-compact-watch-cache  experimental cached Compact watches\n"
+          "  --omega-indexed-watches       experimental general-lane indexed watches\n"
           "  --stats              print human-readable statistics\n"
           "  --stats-json <path>  write stable JSON statistics\n"
           "  --version            print version\n"
@@ -252,6 +253,7 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"x_feedback\": " << s.x_feedback << ",\n"
         << "  \"x_feedback_variables\": " << s.x_feedback_variables << ",\n"
         << "  \"x_probe_backoffs\": " << s.x_probe_backoffs << ",\n"
+        << "  \"omega_indexed_watches\": " << s.omega_indexed_watches << ",\n"
         << "  \"compact_watch_cache\": " << s.compact_watch_cache << ",\n"
         << "  \"compact_cache_bytes\": " << s.compact_cache_bytes << ",\n"
         << "  \"compact_cached_hits\": " << s.compact_cached_hits << ",\n"
@@ -363,6 +365,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
+            if (arg == "--omega-indexed-watches") { config.omega_indexed_watches=true; continue; }
             if (arg == "--omega-compact-watch-cache") { config.omega_compact_watch_cache=true; continue; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }
             if(arg=="--experimental-x-hybrid"||arg=="--baseline"){hybrid=true;continue;}
@@ -522,6 +525,7 @@ int main(int argc, char** argv) {
         }else if(modern_options){
             std::cerr<<"c modern CDCL features skipped: memory-admitted Compact route\n";
         }
+        if(config.omega_indexed_watches&&compact&&!hybrid)throw std::invalid_argument("indexed watches require general lane or Hybrid");
         if(config.omega_compact_watch_cache&&!compact&&!hybrid)throw std::invalid_argument("watch cache requires Compact or Hybrid");
         // Profiling is diagnostic only and available in both native lanes.
         double parse_seconds=preparation_seconds;

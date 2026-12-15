@@ -18,13 +18,12 @@
         "failed compile: run 49422213723 job 152125301486; repair R1",
         "R1 b4d71d2e45e678c465c5a934f7d1bb7efc12ecae: 10/10 native tests, 16/16 paired tests, Windows build PASS; workflow 49422380352 artifact 16824727757",
         "OMEGA-A1-002 preregistered training-only experiment: benchmarks/omega-a1-training.json, tools/omega_a1_training.py",
-        "OMEGA-A1-002 run 49422964954, artifact 16823094527: 24 UNKNOWN, 0 errors, 0 equal-work verified pairs; both ordinary CI green"
+        "OMEGA-A1-002 run 49422964954, artifact 16823094527: 24 UNKNOWN, 0 errors, 0 equal-work verified pairs; both ordinary CI green",
+        "A1 updated phase instrumentation: 16/16 pairs; phase artifact recovery successful; run 49444234198"
       ],
       "obligations": [
-        "Observe updated separate preprocessing/local-search/selected reserve timing tests",
-        "Recover actual phase attribution from prior artifact",
-        "Hardware PMU and broader allocator measurements or explicit unavailability",
-        "Quantify instrumentation overhead on equal-work observations; training sample was censored"
+        "Allocator measurements beyond explicit reserve instrumentation; hardware PMU counters or explicit unavailability",
+        "Quantify profiling overhead on equal-work observations; prior training all censored"
       ]
     },
     {
@@ -33,12 +32,14 @@
       "state": "PARTIAL",
       "evidence": [
         "src/compact_solver.cpp opt-in exact opposite watch sidecar",
-        "tools/omega_a2_check.py focused trace falsification"
+        "tools/omega_a2_check.py focused trace falsification",
+        "Compact 309 release + 85 sanitizer exact pairs, Windows build PASS; run 49444234198 artifacts 16835361828,16834749060",
+        "OMEGA-A2-002 general indexed watch candidate and independent trace tests"
       ],
       "obligations": [
-        "Observe release/debug sanitizer CI",
+        "Observe general indexed candidate focused CI",
         "Matched performance and memory tests before promotion",
-        "General lane packed watch optimization and remaining kernel work"
+        "Further general and compact kernel optimization based on profiling"
       ]
     },
     {

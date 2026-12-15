@@ -22,6 +22,7 @@ std::uint64_t seed_hash(std::uint64_t x) noexcept {
 
 
 Solver::Solver(SolverConfig config) : config_(config) {
+    if(config_.omega_indexed_watches&&!config_.literal_cache)throw std::invalid_argument("indexed watches require literal cache");
     if(config_.modern_reduction!=ReductionSchedule::Fixed){
         if(config_.rank_lbd||config_.fixed_lbd_tier||config_.x_retention||config_.recent_use)
             throw std::invalid_argument("conflicting retention policies");
@@ -64,6 +65,13 @@ int Solver::lit_index(int lit) const noexcept {
     return 2 * v + (lit < 0 ? 1 : 0);
 }
 
+int Solver::encode_watch_literal(int lit) const noexcept {
+    return config_.omega_indexed_watches?lit_index(lit):lit;
+}
+int Solver::decode_watch_literal(int stored) const noexcept {
+    return config_.omega_indexed_watches?decode_indexed_literal(stored):stored;
+}
+
 int Solver::value_lit(int lit) const noexcept {
     const int v = var(lit);
     const std::int8_t a = assigns_[static_cast<std::size_t>(v)];
@@ -102,6 +110,7 @@ void Solver::profile_switch(ProfilePhase phase) noexcept {
 void Solver::reset(int variables) {
     nvars_ = variables;
     stats_ = {};
+    stats_.omega_indexed_watches=config_.omega_indexed_watches?1U:0U;
     x_search_ = {};
     next_reduce_=config_.modern_reduction==ReductionSchedule::Fixed?static_cast<std::uint64_t>(config_.reduce_interval):reduction_gap(config_.modern_reduction,0);
     if(config_.modern_reduction!=ReductionSchedule::Fixed)stats_.next_reduction=next_reduce_;
@@ -245,13 +254,13 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
     const int first = clause_lit(stored, 0);
     const int second = clause_lit(stored, 1);
     if (stored.size == 2) {
-        binary_watches_[static_cast<std::size_t>(lit_index(first))].push_back(BinaryWatcher{cid, second});
-        binary_watches_[static_cast<std::size_t>(lit_index(second))].push_back(BinaryWatcher{cid, first});
+        binary_watches_[static_cast<std::size_t>(lit_index(first))].push_back(BinaryWatcher{cid, encode_watch_literal(second)});
+        binary_watches_[static_cast<std::size_t>(lit_index(second))].push_back(BinaryWatcher{cid, encode_watch_literal(first)});
         return cid;
     }
 
-    watches_[static_cast<std::size_t>(lit_index(first))].push_back(Watcher{cid, second});
-    watches_[static_cast<std::size_t>(lit_index(second))].push_back(Watcher{cid, first});
+    watches_[static_cast<std::size_t>(lit_index(first))].push_back(Watcher{cid, encode_watch_literal(second)});
+    watches_[static_cast<std::size_t>(lit_index(second))].push_back(Watcher{cid, encode_watch_literal(first)});
     return cid;
 }
 
@@ -306,6 +315,13 @@ void Solver::enqueue_unassigned(int lit, int reason) {
 int Solver::propagate() {
     // All dispatch stays outside watched-literal loops. The historical
     // kernel has neither tick updates nor a tick flag branch in its body.
+    if(config_.omega_indexed_watches){
+        if(config_.walk_tick_trigger&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts)
+            return propagate_impl<false,true,true,true,false,true>();
+        if(config_.specialized_hotpath&&!config_.telemetry)
+            return propagate_impl<false,true,true,false,true,true>();
+        return propagate_impl<false,true,true,false,false,true>();
+    }
     if(config_.walk_tick_trigger&&config_.local_walk&&config_.walk_budget&&!stats_.walk_attempts){
         if(config_.literal_cache) return propagate_impl<false,true,true,true>();
         if(config_.fast_bcp) return propagate_impl<false,true,false,true>();
@@ -322,16 +338,22 @@ int Solver::propagate() {
 }
 
 int Solver::propagate_budgeted() {
+    if(config_.omega_indexed_watches)return propagate_impl<true,true,true,false,false,true>();
     if (config_.literal_cache) return propagate_impl<true, true, true>();
     if (config_.fast_bcp) return propagate_impl<true, true, false>();
     return propagate_impl<true>();
 }
 
-template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemetry> int Solver::propagate_impl() {
+template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemetry, bool Indexed> int Solver::propagate_impl() {
+    static_assert(!Indexed||Cached);
     ProfileScope profile(*this, ProfilePhase::Propagation);
     const auto read_value = [this](int lit) noexcept -> int {
         if constexpr (Cached) return literal_values_[static_cast<std::size_t>(lit_index(lit))];
         else return value_lit(lit);
+    };
+    const auto read_watch_value=[&](int stored) noexcept -> int {
+        if constexpr(Indexed)return literal_values_[static_cast<std::size_t>(stored)];
+        else return read_value(stored);
     };
     [[maybe_unused]] const auto charge = [this]() {
         if (probing_) {
@@ -361,11 +383,12 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
             if constexpr(CountTicks)++ticks;
             if constexpr (Vivifying) { if (!charge()) return -3; }
             // Binary clauses are never reduced; the watcher is the implication.
-            const int value = read_value(watcher.implied);
+            const int value = read_watch_value(watcher.implied);
             if (value == 0) return watcher.clause;
             if (value < 0) {
-                if constexpr (Fast) enqueue_unassigned_impl<Cached>(watcher.implied, watcher.clause);
-                else if (!enqueue(watcher.implied, watcher.clause)) return watcher.clause;
+                const int implied=Indexed?decode_indexed_literal(watcher.implied):watcher.implied;
+                if constexpr (Fast) enqueue_unassigned_impl<Cached>(implied, watcher.clause);
+                else if (!enqueue(implied, watcher.clause)) return watcher.clause;
             }
         }
 
@@ -378,7 +401,7 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
                 if (ws[i].clause == vivify_ignored_) { ++i; continue; }
             }
             if constexpr(!NoTelemetry)if (config_.telemetry) ++stats_.watch_visits;
-            if (read_value(ws[i].blocker) == 1) {
+            if (read_watch_value(ws[i].blocker) == 1) {
                 if constexpr(!NoTelemetry)if (config_.telemetry) ++stats_.blocker_hits;
                 ++i;
                 continue;
@@ -391,9 +414,15 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
                 continue;
             }
 
+            int* row=nullptr;
+            if constexpr(Indexed)row=literal_arena_.data()+c.offset;
+            const auto literal=[&](std::size_t k) noexcept -> int& {
+                if constexpr(Indexed)return row[k];
+                else return clause_lit(c,k);
+            };
             int false_slot = -1;
-            if (clause_lit(c, 0) == -p) false_slot = 0;
-            else if (clause_lit(c, 1) == -p) false_slot = 1;
+            if (literal(0) == -p) false_slot = 0;
+            else if (literal(1) == -p) false_slot = 1;
             else {
                 ws[i] = ws.back();
                 ws.pop_back();
@@ -401,8 +430,9 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
             }
 
             const int other_slot = 1 - false_slot;
-            const int other_lit = clause_lit(c, static_cast<std::size_t>(other_slot));
-            ws[i].blocker = other_lit;
+            const int other_lit = literal(static_cast<std::size_t>(other_slot));
+            const int stored_other=Indexed?lit_index(other_lit):other_lit;
+            ws[i].blocker = stored_other;
             const int watched_value = read_value(other_lit);
             if (watched_value == 1) {
                 ++i;
@@ -418,13 +448,13 @@ template<bool Vivifying, bool Fast, bool Cached, bool CountTicks, bool NoTelemet
                 for (std::size_t k = begin; k < end; ++k) {
                     if constexpr(CountTicks)++ticks;
                     if constexpr (Vivifying) { if (!charge()) { exhausted = true; return; } }
-                    const int candidate = clause_lit(c, k);
+                    const int candidate = literal(k);
                     if (read_value(candidate) == 0) continue;
 
-                    std::swap(clause_lit(c, static_cast<std::size_t>(false_slot)), clause_lit(c, k));
+                    std::swap(literal(static_cast<std::size_t>(false_slot)), literal(k));
                     c.scan_cursor = static_cast<std::uint32_t>(k + 1 < static_cast<std::size_t>(c.size) ? k + 1 : 2);
-                    const int new_watch = clause_lit(c, static_cast<std::size_t>(false_slot));
-                    const Watcher moved_watcher{cid, other_lit};
+                    const int new_watch = literal(static_cast<std::size_t>(false_slot));
+                    const Watcher moved_watcher{cid, stored_other};
                     ws[i] = ws.back();
                     ws.pop_back();
                     watches_[static_cast<std::size_t>(lit_index(new_watch))].push_back(moved_watcher);
@@ -496,7 +526,7 @@ int Solver::probe_database(std::uint64_t budget) {
                     for (const auto& edge : binary_watches_[static_cast<std::size_t>(lit_index(-assumption))]) {
                         if (probe_left_ == 0) { present = true; break; }
                         --probe_left_; ++stats_.probe_work;
-                        if (edge.implied == implied) { present = true; break; }
+                        if (decode_watch_literal(edge.implied) == implied) { present = true; break; }
                     }
                     if (!present) consequences.push_back(implied);
                 }
@@ -984,7 +1014,7 @@ bool Solver::reach_redundant(int q,std::uint64_t& budget){
             if(!budget)return false;
             --budget;++stats_.reach_minimize_work;
             if(clauses_[static_cast<std::size_t>(edge.clause)].deleted)continue;
-            const int to=edge.implied;
+            const int to=decode_watch_literal(edge.implied);
             if(to!=q&&literal_marks_[static_cast<std::size_t>(lit_index(to))]==literal_epoch_)
                 return true;
             const auto idx=static_cast<std::size_t>(lit_index(to));
@@ -1059,7 +1089,8 @@ void Solver::minimize_clause(std::vector<int>& clause) {
             for (const auto& edge : binary_watches_[static_cast<std::size_t>(lit_index(-q))]) {
                 if (budget == 0) break;
                 --budget; ++stats_.binary_edges_scanned;
-                if (edge.implied != q && literal_marks_[static_cast<std::size_t>(lit_index(edge.implied))] == literal_epoch_) {
+                const int implied=decode_watch_literal(edge.implied);
+                if (implied != q && literal_marks_[static_cast<std::size_t>(lit_index(implied))] == literal_epoch_) {
                     removable = true; break;
                 }
             }

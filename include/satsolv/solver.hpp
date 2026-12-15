@@ -56,6 +56,7 @@ struct SolverConfig {
     bool telemetry = false;
     bool profile_core = false;
     bool omega_compact_watch_cache = false;
+    bool omega_indexed_watches = false;
     bool congruence = true;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
@@ -121,6 +122,7 @@ struct SolverConfig {
 
 struct SolverStats {
     double solve_seconds = 0.0;
+    std::uint64_t omega_indexed_watches=0;
     std::uint64_t compact_watch_cache=0, compact_cache_bytes=0, compact_cached_hits=0, compact_cached_binary=0;
     std::uint64_t compact_path=0, compact_input_clauses=0, compact_input_literals=0, compact_storage_bytes=0, compact_lucky_attempts=0, compact_lucky_success=0;
     std::uint64_t compact_gc_cycles=0, compact_gc_literals=0, compact_minimized_literals=0, compact_storage_stop=0, proof_budget_stop=0;
@@ -347,6 +349,12 @@ private:
 
     static int var(int lit) noexcept { return lit < 0 ? -lit : lit; }
     int lit_index(int lit) const noexcept;
+    int encode_watch_literal(int lit) const noexcept;
+    int decode_watch_literal(int stored) const noexcept;
+    static int decode_indexed_literal(int index) noexcept {
+        const int v=index/2+1;
+        return (index&1)?-v:v;
+    }
     int value_lit(int lit) const noexcept;
     int decision_level() const noexcept { return static_cast<int>(trail_lim_.size()); }
     bool timed_out() const;
@@ -362,7 +370,7 @@ private:
                                  const std::function<bool()>&,const std::function<bool()>&);
     int propagate();
     int propagate_budgeted();
-    template<bool Vivifying, bool Fast = false, bool Cached = false, bool CountTicks = false, bool NoTelemetry = false> int propagate_impl();
+    template<bool Vivifying, bool Fast = false, bool Cached = false, bool CountTicks = false, bool NoTelemetry = false, bool Indexed = false> int propagate_impl();
     int vivify_database(std::uint64_t budget);
     int probe_database(std::uint64_t budget);
     int split_probe_database(std::uint64_t budget);

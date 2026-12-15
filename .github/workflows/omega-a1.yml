@@ -8,6 +8,7 @@ on:
       - 'src/solver_v2.cpp'
       - 'include/satsolv/solver.hpp'
       - 'tools/omega_a2_check.py'
+      - 'tools/omega_a2_indexed_check.py'
       - 'tools/omega_a1_check.py'
       - '.github/workflows/omega-a1.yml'
   workflow_dispatch:
@@ -32,6 +33,7 @@ jobs:
           python3 tools/lrat_checker_check.py /tmp/lrat-check
           python3 tools/omega_a1_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a1.json
           python3 tools/omega_a2_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output omega-a2.json
+          python3 tools/omega_a2_indexed_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a2-indexed.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,6 +41,7 @@ jobs:
           path: |
             omega-a1.json
             omega-a2.json
+            omega-a2-indexed.json
           if-no-files-found: warn
   windows-build:
     runs-on: windows-latest
@@ -58,7 +61,11 @@ jobs:
           git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
           git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
           cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o /tmp/drat-trim-bin
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o /tmp/lrat-check
+          python3 tools/lrat_checker_check.py /tmp/lrat-check
           python3 tools/omega_a2_check.py --sanitizer --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output omega-a2-asan.json
+          python3 tools/omega_a2_indexed_check.py --sanitizer --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a2-indexed-asan.json
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
@@ -66,7 +73,9 @@ jobs:
         if: always()
         with:
           name: omega-a2-sanitizer
-          path: omega-a2-asan.json
+          path: |
+            omega-a2-asan.json
+            omega-a2-indexed-asan.json
           if-no-files-found: warn
   recover-training-evidence:
     runs-on: ubuntu-24.04
