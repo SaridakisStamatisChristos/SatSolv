@@ -1,0 +1,259 @@
+{
+  "schema": 1,
+  "experiment": "OMEGA-A3-003",
+  "solver_source": "d7ebfb5d4d57c6c1e72405c8467e3a37303eca02",
+  "selection": "One fresh row per training family, minimum gbd_hash, sorted family; exclude exact prior pilot and A1/A2 identities; no outcomes used",
+  "seed": 1,
+  "deadline_seconds": 60,
+  "diagnostic_internal_seconds": 8,
+  "diagnostic_outer_seconds": 20,
+  "checker_seconds": 300,
+  "as_bytes": 4294967296,
+  "file_bytes": 2147483648,
+  "arms": {
+    "control": [],
+    "watches": [
+      "--omega-indexed-watches",
+      "--omega-compact-watch-cache"
+    ],
+    "analysis": [
+      "--omega-indexed-watches",
+      "--omega-compact-watch-cache",
+      "--omega-analysis"
+    ],
+    "closure": [
+      "--omega-indexed-watches",
+      "--omega-compact-watch-cache",
+      "--omega-analysis",
+      "--omega-reason-closure"
+    ]
+  },
+  "rows": [
+    {
+      "isohash2": "9b38ac0f93da6e30",
+      "gbd_hash": "0d0fabe0fbca67a8740ebe8b8621d465",
+      "author": "heule",
+      "family": "allowable-seqence",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "e91d8d41899c4e67",
+      "gbd_hash": "04d0ae28e10d4a35ebab62f42f0200e8",
+      "author": "preiner",
+      "family": "bitvector",
+      "expected": "unknown",
+      "split": "train"
+    },
+    {
+      "isohash2": "d7d517c9d65b5b00",
+      "gbd_hash": "02a46668243d6dabab4cf74d3811f6b6",
+      "author": "heule",
+      "family": "boxfolding",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "391e783fe80075f4",
+      "gbd_hash": "6e297bdb1c3f957f6333c37804805ecb",
+      "author": "chowdhury",
+      "family": "cellular-automata",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "274ad90c459c427d",
+      "gbd_hash": "1a3bef9e03bab1ed4e9e34506d72a451",
+      "author": "devriendt",
+      "family": "coloring",
+      "expected": "unknown",
+      "split": "train"
+    },
+    {
+      "isohash2": "3b6d743f4156e8e8",
+      "gbd_hash": "727ebce936c010888c7f71f00885e643",
+      "author": "oertel",
+      "family": "count",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "66d62276382b25ba",
+      "gbd_hash": "0aea4286a11d91ee8fa356d5db046373",
+      "author": "md5gen",
+      "family": "cryptography",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "2afc461964b12147",
+      "gbd_hash": "4989239fbeb6eb40fc0b664d9ba92636",
+      "author": "manthey",
+      "family": "cryptography-ascon",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "5aa75bcee5fb68cc",
+      "gbd_hash": "2fcd8533eba981967292f1b6e41f7433",
+      "author": "yuhangqian",
+      "family": "cryptography-simon",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "7b10681094e8793f",
+      "gbd_hash": "12ac1c71ff0405cc150c2a2db6c4a255",
+      "author": "zheng",
+      "family": "exam-scheduling",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "53148e09ac9a22b5",
+      "gbd_hash": "1890f49a43a94b97828528b68c32b78e",
+      "author": "aloul",
+      "family": "fpga-routing",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "8efc2a3c70e9e052",
+      "gbd_hash": "0f1070ba60b55aa62d3a98798a14700e",
+      "author": "anders",
+      "family": "graph-coloring",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "cbba7ec58c43a991",
+      "gbd_hash": "40ae60a61929b6bfa2ac99ab4b9a0f7e",
+      "author": "fleury",
+      "family": "grs-fp-comm",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "866257e1d513dd73",
+      "gbd_hash": "12cd0c3196589ac8105653cbfe613fc6",
+      "author": "marques-silva",
+      "family": "hardware-verification",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "cae58d0dc48ffbb4",
+      "gbd_hash": "667341ee8c1dea3db613db317e2b2c33",
+      "author": "biere",
+      "family": "lights-out",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "eab06ae35b6f567d",
+      "gbd_hash": "1bb9fe12b4fb50e98903ee87a51d6472",
+      "author": "goldberg",
+      "family": "miter",
+      "expected": "unknown",
+      "split": "train"
+    },
+    {
+      "isohash2": "30df29bdd115fb64",
+      "gbd_hash": "20ae1404784ed226a1e3e4c9b2d61a41",
+      "author": "yalun",
+      "family": "multiplier-circuit-miters",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "c6db7912fbb278c5",
+      "gbd_hash": "0be1e12a8e7282d1a4e389bb90f6dbc7",
+      "author": "yldirimoglu",
+      "family": "or_randxor",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "3ef93e464a451d40",
+      "gbd_hash": "3ed56242f55e3653dbceeb4a70221787",
+      "author": "huang",
+      "family": "rbsat",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "453fa425e2b912b4",
+      "gbd_hash": "965ca988015c9aee5a1a7b2136c1fe5d",
+      "author": "green",
+      "family": "register-allocation",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "1446877e85276d5a",
+      "gbd_hash": "e430acf720b63044e5c825a00a76b0eb",
+      "author": "yldirimoglu",
+      "family": "relativized-pigeon-hole",
+      "expected": "unknown",
+      "split": "train"
+    },
+    {
+      "isohash2": "824483140bebca3d",
+      "gbd_hash": "4e64ffc14db014d5591f40865376c32a",
+      "author": "chung",
+      "family": "satcoin",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "9e1a541193a28e3d",
+      "gbd_hash": "920bbe559da4ea37fd636605316a791c",
+      "author": "zheng",
+      "family": "set-covering",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "72018c50c15678a7",
+      "gbd_hash": "337ee3de87f824f99508e65faa6e1a0b",
+      "author": "zhou",
+      "family": "social-golfer",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "a3eb0f8c45c44c4c",
+      "gbd_hash": "2ca47af4ab7a817725138b8b66e9af7f",
+      "author": "hangjiang",
+      "family": "stable-semantics",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "51b59b9e3e0af45f",
+      "gbd_hash": "74931e82fd208ed949fa44bccd80df6b",
+      "author": "nuttall",
+      "family": "subsumptiontest",
+      "expected": "sat",
+      "split": "train"
+    },
+    {
+      "isohash2": "cf6d27000e5e4294",
+      "gbd_hash": "bd0b055b890a9ace598a0c4aba40de30",
+      "author": "hiller",
+      "family": "trigonometric-functions",
+      "expected": "unsat",
+      "split": "train"
+    },
+    {
+      "isohash2": "360cda9975668ef6",
+      "gbd_hash": "0757e47d262b75171c0040987e6d20ce",
+      "author": "gopalan",
+      "family": "van-der-waerden",
+      "expected": "unknown",
+      "split": "train"
+    }
+  ],
+  "qualification": false,
+  "final_data_accessed": false
+}

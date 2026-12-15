@@ -1,0 +1,95 @@
+name: Omega A3 family-stratified ablation
+on:
+  push:
+    branches: ['research/satsolv-x-qualification']
+    paths:
+      - 'tools/omega_a3_screen.py'
+      - 'benchmarks/omega-a3-training.json'
+      - '.github/workflows/omega-a3-screen.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: d7ebfb5d4d57c6c1e72405c8467e3a37303eca02
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Require observed exact candidate correctness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 36); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/49484905314" > run.json
+            test "$(jq -r .head_sha run.json)" = "$SOURCE"
+            if [ "$(jq -r .status run.json)" = completed ]; then
+              test "$(jq -r .conclusion run.json)" = success
+              break
+            fi
+            sleep 10
+          done
+          test "$(jq -r .conclusion run.json)" = success
+          git diff --exit-code "$SOURCE" HEAD -- src include CMakeLists.txt
+      - run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSATSOLV_WARNINGS_AS_ERRORS=ON
+          cmake --build build --target satsolv -j2
+          mkdir bundle
+          cp build/satsolv bundle/
+          git clone https://github.com/marijnheule/drat-trim.git /tmp/drat-trim
+          git -C /tmp/drat-trim checkout 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+          cc -O2 -DNDEBUG /tmp/drat-trim/drat-trim.c -o bundle/drat-trim
+          python3 tools/prepare_lrat_checker.py /tmp/drat-trim /tmp/satsolv-lrat-check.c
+          cc -O2 -DNDEBUG /tmp/satsolv-lrat-check.c -o bundle/lrat-check
+          python3 tools/lrat_checker_check.py bundle/lrat-check
+          (cd bundle && sha256sum satsolv drat-trim lrat-check > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-a3-pinned-bundle
+          path: bundle/
+  screen:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        slot: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: omega-a3-pinned-bundle
+          path: bundle
+      - run: |
+          (cd bundle && sha256sum -c SHA256SUMS && chmod +x satsolv drat-trim lrat-check)
+          taskset -c "$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')" python3 tools/omega_a3_screen.py run --slot ${{ matrix.slot }} --binary bundle/satsolv --drat-trim bundle/drat-trim --lrat-check bundle/lrat-check --output result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-a3-screen-${{ matrix.slot }}
+          path: result.json
+          if-no-files-found: warn
+  aggregate:
+    needs: screen
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: omega-a3-screen-*
+          path: evidence
+      - run: python3 tools/omega_a3_screen.py aggregate --input evidence --output summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-a3-screen-summary
+          path: summary.json
+          if-no-files-found: warn
