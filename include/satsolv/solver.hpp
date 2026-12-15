@@ -6,6 +6,7 @@
 #include "satsolv/congruence.hpp"
 #include "satsolv/strengthen.hpp"
 #include "satsolv/adaptive_search.hpp"
+#include "satsolv/reason_closure.hpp"
 
 #include <chrono>
 #include <array>
@@ -57,6 +58,7 @@ struct SolverConfig {
     bool profile_core = false;
     bool omega_compact_watch_cache = false;
     bool omega_indexed_watches = false;
+    bool omega_analysis = false, omega_reason_closure = false;
     bool congruence = true;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
@@ -122,7 +124,9 @@ struct SolverConfig {
 
 struct SolverStats {
     double solve_seconds = 0.0;
-    std::uint64_t omega_indexed_watches=0;
+    std::uint64_t omega_indexed_watches=0, omega_analysis=0, omega_reason_closure=0;
+    std::uint64_t omega_reason_work=0, omega_reason_attempts=0, omega_reason_removed=0,
+        omega_reason_hits=0, omega_reason_budget_stops=0, omega_reason_workspace_bytes=0;
     std::uint64_t compact_watch_cache=0, compact_cache_bytes=0, compact_cached_hits=0, compact_cached_binary=0;
     std::uint64_t compact_path=0, compact_input_clauses=0, compact_input_literals=0, compact_storage_bytes=0, compact_lucky_attempts=0, compact_lucky_success=0;
     std::uint64_t compact_gc_cycles=0, compact_gc_literals=0, compact_minimized_literals=0, compact_storage_stop=0, proof_budget_stop=0;
@@ -285,6 +289,8 @@ private:
     double clause_inc_ = 1.0;
 
     std::vector<std::uint8_t> analyze_seen_;
+    ReasonClosure omega_closure_;
+    void omega_minimize_clause(std::vector<int>& clause);
     std::vector<std::uint64_t> level_marks_;
     std::uint64_t level_epoch_ = 0;
     std::vector<std::uint64_t> literal_marks_;
@@ -380,7 +386,7 @@ private:
     void decay_activities();
     void rescale_activities();
     void analyze(int conflict_clause, std::vector<int>& learnt, int& backtrack);
-    template<bool Extras> void analyze_impl(int conflict_clause, std::vector<int>& learnt, int& backtrack);
+    template<bool Extras,bool Omega=false> void analyze_impl(int conflict_clause, std::vector<int>& learnt, int& backtrack);
     int compute_lbd(const std::vector<int>& clause);
     int compute_antecedent_lbd(const Clause& clause, int implied_variable);
     bool protected_clause(const Clause& clause) const noexcept;

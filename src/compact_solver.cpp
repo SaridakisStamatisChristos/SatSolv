@@ -48,6 +48,7 @@ class PackedSolver {
     std::vector<int> lits_,reason_,level_,trail_;
     std::vector<std::int8_t> value_,phase_;
     std::vector<std::uint8_t> seen_;
+    ReasonClosure omega_closure_;
     std::vector<double> score_;
     std::vector<std::uint64_t> rank_;
     IndexedHeap heap_;
@@ -145,6 +146,7 @@ class PackedSolver {
         value_.assign(count,-1);phase_.assign(count,1);
         level_.assign(count,0);reason_.assign(count,-1);
         seen_.assign(count,0);heads_.assign(2*(count-1),nil);
+        if(cfg_.omega_reason_closure){omega_closure_.reset(static_cast<std::size_t>(n_));stats_.omega_reason_workspace_bytes=omega_closure_.bytes();}
         trail_.reserve(count);cuts_.reserve(count);
         const auto reserve=std::min<std::size_t>(static_cast<std::size_t>(clauses),50000000);
         const auto slack=std::min<std::size_t>(2000000,std::max<std::size_t>(1024,reserve/16));
@@ -345,6 +347,29 @@ class PackedSolver {
     // One-step implication minimization. A literal can be resolved out
     // only if all non-root antecedents remain in the current learned clause.
     // Clear its membership immediately, so later removals cannot rely on it.
+    void omega_minimize(std::vector<int>& learned){
+        if(learned.size()<=2)return;
+        std::uint64_t budget=ReasonClosure::limit;
+        std::size_t out=1;
+        auto reason=[this](int q){return reason_[vi(q)];};
+        auto size=[this](int cid){return static_cast<std::size_t>(off_[static_cast<U>(cid)+1]-off_[static_cast<U>(cid)]);};
+        auto literal=[this](int cid,std::size_t k){return lits_[off_[static_cast<U>(cid)]+k];};
+        auto value=[this](int q){return val(q);};
+        auto level=[this](int q){return level_[vi(q)];};
+        auto member=[this](int q){return seen_[vi(q)]!=0;};
+        for(std::size_t i=1;i<learned.size();++i){
+            const int q=learned[i];bool removed=false;
+            if(budget&&reason(q)>=0){
+                ++stats_.omega_reason_attempts;
+                removed=omega_closure_.prove(q,budget,stats_.omega_reason_work,stats_.omega_reason_hits,
+                                             reason,size,literal,value,level,member);
+                if(!budget&&!removed)++stats_.omega_reason_budget_stops;
+            }
+            if(removed){seen_[vi(q)]=0;++stats_.omega_reason_removed;++stats_.compact_minimized_literals;}
+            else learned[out++]=q;
+        }
+        learned.resize(out);omega_closure_.clear();
+    }
     void minimize(std::vector<int>& learned){
         for(int l:learned)seen_[vi(l)]=1;
         std::size_t out=1;std::uint64_t budget=65536;
@@ -362,6 +387,7 @@ class PackedSolver {
             else learned[out++]=l;
         }
         learned.resize(out);
+        if(cfg_.omega_reason_closure)omega_minimize(learned);
         for(int l:learned)seen_[vi(l)]=0;
     }
     U lbd(const std::vector<int>& learned){
@@ -494,23 +520,46 @@ class PackedSolver {
         next_gc_literals_=std::min(literal_cap_,std::max<std::size_t>(262144,literal_live+std::max<std::size_t>(131072,literal_live/2)));
     }
     int analyze(int conflict,std::vector<int>& learned){
+        if(cfg_.omega_analysis)return analyze_impl<true>(conflict,learned);
+        return analyze_impl<false>(conflict,learned);
+    }
+    template<bool Omega> int analyze_impl(int conflict,std::vector<int>& learned){
         PhaseScope scope(*this,ProfilePhase::Analysis);
         learned.clear();learned.push_back(0);
         int p=0,path=0;std::size_t cursor=trail_.size();
+        const int current_level=depth();
         do {
             if(conflict<0)throw std::logic_error("compact invalid implication reason");
             const auto c=static_cast<U>(conflict);
-            for(U i=off_[c];i<off_[c+1];++i){
-                const int l=lits_[i];const auto v=vi(l);
-                if((p&&var(l)==var(p))||seen_[v]||level_[v]==0)continue;
-                seen_[v]=1;bump(var(l));
-                if(level_[v]==depth())++path;else learned.push_back(l);
+            if constexpr(Omega){
+                const auto pivot=vi(p);
+                const U end=off_[c+1];
+                for(U i=off_[c];i<end;++i){
+                    const int l=lits_[i];const auto v=vi(l);
+                    if(v==pivot||seen_[v])continue;
+                    const int level=level_[v];if(!level)continue;
+                    seen_[v]=1;bump(static_cast<int>(v));
+                    if(level==current_level)++path;else learned.push_back(l);
+                }
+                std::size_t v=0;
+                do {
+                    if(!cursor)throw std::logic_error("compact UIP trail exhausted");
+                    p=trail_[--cursor];v=vi(p);
+                }while(!seen_[v]);
+                seen_[v]=0;--path;conflict=reason_[v];
+            }else{
+                for(U i=off_[c];i<off_[c+1];++i){
+                    const int l=lits_[i];const auto v=vi(l);
+                    if((p&&var(l)==var(p))||seen_[v]||level_[v]==0)continue;
+                    seen_[v]=1;bump(var(l));
+                    if(level_[v]==depth())++path;else learned.push_back(l);
+                }
+                do {
+                    if(!cursor)throw std::logic_error("compact UIP trail exhausted");
+                    p=trail_[--cursor];
+                }while(!seen_[vi(p)]);
+                seen_[vi(p)]=0;--path;conflict=reason_[vi(p)];
             }
-            do {
-                if(!cursor)throw std::logic_error("compact UIP trail exhausted");
-                p=trail_[--cursor];
-            }while(!seen_[vi(p)]);
-            seen_[vi(p)]=0;--path;conflict=reason_[vi(p)];
         }while(path>0);
         if(path!=0)throw std::logic_error("compact UIP counter");
         learned[0]=-p;minimize(learned);int back=0;
@@ -545,7 +594,7 @@ class PackedSolver {
             }
         }
         stats_.compact_cache_bytes=sizeof(U)*watch_cache_.capacity();
-        stats_.compact_storage_bytes=stats_.compact_cache_bytes+
+        stats_.compact_storage_bytes=stats_.compact_cache_bytes+stats_.omega_reason_workspace_bytes+
             sizeof(U)*(off_.capacity()+heads_.capacity()+next_.capacity()+cuts_.capacity())+
             sizeof(int)*(lits_.capacity()+reason_.capacity()+level_.capacity()+trail_.capacity())+
             value_.capacity()+phase_.capacity()+seen_.capacity()+
@@ -563,6 +612,7 @@ class PackedSolver {
     }
 public:
     explicit PackedSolver(const SolverConfig& cfg):cfg_(cfg){
+        stats_.omega_analysis=cfg.omega_analysis?1U:0U;stats_.omega_reason_closure=cfg.omega_reason_closure?1U:0U;
         stats_.compact_path=1;stats_.compact_watch_cache=cfg.omega_compact_watch_cache?1U:0U;next_gc_clauses_=cfg.compact_gc_clauses;
         if(!next_gc_clauses_||next_gc_clauses_>clause_cap_)throw std::invalid_argument("invalid compact GC interval");
     }

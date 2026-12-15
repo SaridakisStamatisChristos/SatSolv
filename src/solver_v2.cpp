@@ -111,6 +111,8 @@ void Solver::reset(int variables) {
     nvars_ = variables;
     stats_ = {};
     stats_.omega_indexed_watches=config_.omega_indexed_watches?1U:0U;
+    stats_.omega_analysis=config_.omega_analysis?1U:0U;
+    stats_.omega_reason_closure=config_.omega_reason_closure?1U:0U;
     x_search_ = {};
     next_reduce_=config_.modern_reduction==ReductionSchedule::Fixed?static_cast<std::uint64_t>(config_.reduce_interval):reduction_gap(config_.modern_reduction,0);
     if(config_.modern_reduction!=ReductionSchedule::Fixed)stats_.next_reduction=next_reduce_;
@@ -166,6 +168,10 @@ void Solver::reset(int variables) {
     clause_inc_ = 1.0;
 
     analyze_seen_.assign(static_cast<std::size_t>(variables + 1), 0);
+    if(config_.omega_reason_closure){
+        omega_closure_.reset(static_cast<std::size_t>(variables));
+        stats_.omega_reason_workspace_bytes=omega_closure_.bytes();
+    }
     level_marks_.assign(static_cast<std::size_t>(variables + 1), 0);
     level_epoch_ = 0;
     literal_marks_.assign(static_cast<std::size_t>(2 * variables), 0);
@@ -1026,6 +1032,37 @@ bool Solver::reach_redundant(int q,std::uint64_t& budget){
     return false;
 }
 
+void Solver::omega_minimize_clause(std::vector<int>& clause){
+    if(clause.size()<=2)return;
+    std::uint64_t budget=ReasonClosure::limit;
+    std::size_t out=1;
+    auto reason=[this](int q){return reasons_[static_cast<std::size_t>(var(q))];};
+    auto size=[this](int cid){
+        const auto& c=clauses_[static_cast<std::size_t>(cid)];
+        if(c.deleted)throw std::logic_error("omega closure reached deleted reason");
+        return static_cast<std::size_t>(c.size);
+    };
+    auto literal=[this](int cid,std::size_t k){return clause_lit(clauses_[static_cast<std::size_t>(cid)],k);};
+    auto value=[this](int q){return value_lit(q);};
+    auto level=[this](int q){return levels_[static_cast<std::size_t>(var(q))];};
+    auto member=[this](int q){return literal_marks_[static_cast<std::size_t>(lit_index(q))]==literal_epoch_;};
+    for(std::size_t i=1;i<clause.size();++i){
+        const int q=clause[i];bool removed=false;
+        if(budget&&reason(q)>=0){
+            ++stats_.omega_reason_attempts;
+            removed=omega_closure_.prove(q,budget,stats_.omega_reason_work,stats_.omega_reason_hits,
+                                         reason,size,literal,value,level,member);
+            if(!budget&&!removed)++stats_.omega_reason_budget_stops;
+        }
+        if(removed){
+            literal_marks_[static_cast<std::size_t>(lit_index(q))]=0;
+            ++stats_.omega_reason_removed;
+        }else clause[out++]=q;
+    }
+    clause.resize(out);
+    omega_closure_.clear();
+}
+
 void Solver::minimize_clause(std::vector<int>& clause) {
     if (clause.size() <= 2) return;
 
@@ -1079,6 +1116,7 @@ void Solver::minimize_clause(std::vector<int>& clause) {
     }
 
     clause.resize(kept);
+    if(config_.omega_reason_closure)omega_minimize_clause(clause);
 
     if (config_.binary_minimize) {
         std::uint64_t budget = config_.binary_minimize_budget;
@@ -1117,11 +1155,14 @@ void Solver::minimize_clause(std::vector<int>& clause) {
 }
 
 void Solver::analyze(int conflict_clause, std::vector<int>& learnt, int& backtrack) {
-    if(config_.specialized_hotpath&&!config_.recent_use&&!config_.dynamic_lbd&&!config_.rank_lbd&&!config_.reason_bump)
-        analyze_impl<false>(conflict_clause,learnt,backtrack);
-    else analyze_impl<true>(conflict_clause,learnt,backtrack);
+    const bool extras=!(config_.specialized_hotpath&&!config_.recent_use&&!config_.dynamic_lbd&&!config_.rank_lbd&&!config_.reason_bump);
+    if(config_.omega_analysis){
+        if(extras)analyze_impl<true,true>(conflict_clause,learnt,backtrack);
+        else analyze_impl<false,true>(conflict_clause,learnt,backtrack);
+    }else if(extras)analyze_impl<true>(conflict_clause,learnt,backtrack);
+    else analyze_impl<false>(conflict_clause,learnt,backtrack);
 }
-template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector<int>& learnt, int& backtrack) {
+template<bool Extras,bool Omega> void Solver::analyze_impl(int conflict_clause, std::vector<int>& learnt, int& backtrack) {
     ProfileScope profile(*this, ProfilePhase::Analysis);
     learnt.clear();
     learnt.push_back(0);
@@ -1130,6 +1171,8 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
     int p = 0;
     int cid = conflict_clause;
     std::size_t trail_index = trail_.size();
+    const int current_level=decision_level();
+    const bool chronological=config_.chronological;
 
     do {
         if (cid < 0) throw std::logic_error("conflict analysis reached decision without resolving UIP");
@@ -1163,25 +1206,46 @@ template<bool Extras> void Solver::analyze_impl(int conflict_clause, std::vector
         }
         }
 
-        for (std::size_t i = 0; i < static_cast<std::size_t>(c.size); ++i) {
-            const int q = clause_lit(c, i);
-            const int v = var(q);
-            if (p != 0 && v == var(p)) continue;
-            if (analyze_seen_[static_cast<std::size_t>(v)] != 0 || levels_[static_cast<std::size_t>(v)] == 0) continue;
-            analyze_seen_[static_cast<std::size_t>(v)] = 1;
-            bump_variable(v);
-            if (levels_[static_cast<std::size_t>(v)] == decision_level()) ++path_count;
-            else learnt.push_back(q);
+        if constexpr(Omega){
+            const int pivot=var(p);
+            const int* const row=literal_arena_.data()+c.offset;
+            for(std::size_t i=0;i<c.size;++i){
+                const int q=row[i],v=var(q);
+                const auto vi=static_cast<std::size_t>(v);
+                if(v==pivot||analyze_seen_[vi])continue;
+                const int level=levels_[vi];
+                if(!level)continue;
+                analyze_seen_[vi]=1;
+                bump_variable(v);
+                if(level==current_level)++path_count;
+                else learnt.push_back(q);
+            }
+            std::size_t vi=0;
+            do {
+                if(!trail_index)throw std::logic_error("conflict analysis trail underflow");
+                p=trail_[--trail_index];vi=static_cast<std::size_t>(var(p));
+            }while(!analyze_seen_[vi]||(chronological&&levels_[vi]!=current_level));
+            analyze_seen_[vi]=0;--path_count;cid=reasons_[vi];
+        }else{
+            for (std::size_t i = 0; i < static_cast<std::size_t>(c.size); ++i) {
+                const int q = clause_lit(c, i);
+                const int v = var(q);
+                if (p != 0 && v == var(p)) continue;
+                if (analyze_seen_[static_cast<std::size_t>(v)] != 0 || levels_[static_cast<std::size_t>(v)] == 0) continue;
+                analyze_seen_[static_cast<std::size_t>(v)] = 1;
+                bump_variable(v);
+                if (levels_[static_cast<std::size_t>(v)] == decision_level()) ++path_count;
+                else learnt.push_back(q);
+            }
+            while (true) {
+                if (trail_index == 0) throw std::logic_error("conflict analysis trail underflow");
+                p = trail_[--trail_index];
+                if (analyze_seen_[static_cast<std::size_t>(var(p))] != 0 && (!config_.chronological||levels_[static_cast<std::size_t>(var(p))]==decision_level())) break;
+            }
+            analyze_seen_[static_cast<std::size_t>(var(p))] = 0;
+            --path_count;
+            cid = reasons_[static_cast<std::size_t>(var(p))];
         }
-
-        while (true) {
-            if (trail_index == 0) throw std::logic_error("conflict analysis trail underflow");
-            p = trail_[--trail_index];
-            if (analyze_seen_[static_cast<std::size_t>(var(p))] != 0 && (!config_.chronological||levels_[static_cast<std::size_t>(var(p))]==decision_level())) break;
-        }
-        analyze_seen_[static_cast<std::size_t>(var(p))] = 0;
-        --path_count;
-        cid = reasons_[static_cast<std::size_t>(var(p))];
     } while (path_count > 0);
 
     learnt[0] = -p;

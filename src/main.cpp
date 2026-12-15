@@ -144,6 +144,8 @@ void usage(std::ostream& os) {
           "  --profile-core       exclusive native phase timings (diagnostic)\n"
           "  --omega-compact-watch-cache  experimental cached Compact watches\n"
           "  --omega-indexed-watches       experimental general-lane indexed watches\n"
+          "  --omega-analysis             experimental exact UIP scan kernel\n"
+          "  --omega-reason-closure       bounded memoized reason minimization\n"
           "  --stats              print human-readable statistics\n"
           "  --stats-json <path>  write stable JSON statistics\n"
           "  --version            print version\n"
@@ -254,6 +256,14 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"x_feedback_variables\": " << s.x_feedback_variables << ",\n"
         << "  \"x_probe_backoffs\": " << s.x_probe_backoffs << ",\n"
         << "  \"omega_indexed_watches\": " << s.omega_indexed_watches << ",\n"
+        << "  \"omega_analysis\": " << s.omega_analysis << ",\n"
+        << "  \"omega_reason_closure\": " << s.omega_reason_closure << ",\n"
+        << "  \"omega_reason_work\": " << s.omega_reason_work << ",\n"
+        << "  \"omega_reason_attempts\": " << s.omega_reason_attempts << ",\n"
+        << "  \"omega_reason_removed\": " << s.omega_reason_removed << ",\n"
+        << "  \"omega_reason_hits\": " << s.omega_reason_hits << ",\n"
+        << "  \"omega_reason_budget_stops\": " << s.omega_reason_budget_stops << ",\n"
+        << "  \"omega_reason_workspace_bytes\": " << s.omega_reason_workspace_bytes << ",\n"
         << "  \"compact_watch_cache\": " << s.compact_watch_cache << ",\n"
         << "  \"compact_cache_bytes\": " << s.compact_cache_bytes << ",\n"
         << "  \"compact_cached_hits\": " << s.compact_cached_hits << ",\n"
@@ -365,6 +375,8 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
+            if (arg == "--omega-analysis") { config.omega_analysis=true; continue; }
+            if (arg == "--omega-reason-closure") { config.omega_reason_closure=true; continue; }
             if (arg == "--omega-indexed-watches") { config.omega_indexed_watches=true; continue; }
             if (arg == "--omega-compact-watch-cache") { config.omega_compact_watch_cache=true; continue; }
             if (arg == "--experimental-x-compact") { compact = true; continue; }

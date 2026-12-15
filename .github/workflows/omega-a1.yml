@@ -9,6 +9,9 @@ on:
       - 'include/satsolv/solver.hpp'
       - 'tools/omega_a2_check.py'
       - 'tools/omega_a2_indexed_check.py'
+      - 'tools/omega_a3_check.py'
+      - 'include/satsolv/reason_closure.hpp'
+      - 'tests/test_search.cpp'
       - 'tools/omega_a1_check.py'
       - '.github/workflows/omega-a1.yml'
   workflow_dispatch:
@@ -34,6 +37,7 @@ jobs:
           python3 tools/omega_a1_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a1.json
           python3 tools/omega_a2_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output omega-a2.json
           python3 tools/omega_a2_indexed_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a2-indexed.json
+          python3 tools/omega_a3_check.py --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a3.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -42,6 +46,7 @@ jobs:
             omega-a1.json
             omega-a2.json
             omega-a2-indexed.json
+            omega-a3.json
           if-no-files-found: warn
   windows-build:
     runs-on: windows-latest
@@ -66,6 +71,7 @@ jobs:
           python3 tools/lrat_checker_check.py /tmp/lrat-check
           python3 tools/omega_a2_check.py --sanitizer --binary build/satsolv --drat-trim /tmp/drat-trim-bin --output omega-a2-asan.json
           python3 tools/omega_a2_indexed_check.py --sanitizer --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a2-indexed-asan.json
+          python3 tools/omega_a3_check.py --sanitizer --binary build/satsolv --drat-trim /tmp/drat-trim-bin --lrat-check /tmp/lrat-check --output omega-a3-asan.json
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
@@ -76,6 +82,7 @@ jobs:
           path: |
             omega-a2-asan.json
             omega-a2-indexed-asan.json
+            omega-a3-asan.json
           if-no-files-found: warn
   recover-training-evidence:
     runs-on: ubuntu-24.04

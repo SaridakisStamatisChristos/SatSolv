@@ -35,20 +35,30 @@
         "tools/omega_a2_check.py focused trace falsification",
         "Compact 309 release + 85 sanitizer exact pairs, Windows build PASS; run 49444234198 artifacts 16835361828,16834749060",
         "OMEGA-A2-002 general indexed watch candidate and independent trace tests",
-        "OMEGA-A2-003 matched general training screen preregistered, exact source and prior CNF pins"
+        "OMEGA-A2-003 matched general training screen preregistered, exact source and prior CNF pins",
+        "A2 screen run 49444927677, artifact 16835292990: 0/6 each, PAR2 120 each; all six diagnostic throughput gains, median +9.131%; promotion not met",
+        "All ordinary CI green at e40e877"
       ],
       "obligations": [
-        "Observe general indexed candidate focused CI",
-        "Matched performance and memory tests before promotion",
-        "Further general and compact kernel optimization based on profiling"
+        "Compact candidate matched performance and memory tests",
+        "General indexed-watch competitive solve/PAR2 gains and full qualification; training screen censored",
+        "Further kernel work justified by measurement"
       ]
     },
     {
       "id": "A3",
       "name": "Conflict analysis optimization",
-      "state": "OPEN",
-      "evidence": [],
-      "obligations": []
+      "state": "PARTIAL",
+      "evidence": [
+        "OMEGA-A3-001 exact UIP scan candidate both native lanes",
+        "OMEGA-A3-002 bounded memoized reason closure shared header; independent RUP witness and budget/reuse tests",
+        "tools/omega_a3_check.py exact trace and independent certificate matrix"
+      ],
+      "obligations": [
+        "Observe native correctness and sanitizer CI",
+        "Measure isolated analysis and closure performance/learned quality, including A2 interaction",
+        "Qualification without paired losses or resource violations"
+      ]
     },
     {
       "id": "A4",

@@ -315,6 +315,46 @@ struct SolverSearchTestAccess {
         solver.reset(5); check();
     }
 
+    static std::vector<int> omega_closure_witness(){
+        SolverConfig config;config.omega_reason_closure=true;
+        Solver solver(config);solver.reset(6);
+        for(const auto& c:std::vector<std::vector<int>>{{-1,2},{-2,3},{-2,4},{-5,-3,-4,-1,6},{-5,-3,-4,-1,-6}})
+            solver.add_clause(c,false);
+        for(int repeat=0;repeat<3;++repeat){
+            solver.trail_lim_.push_back(0);assert(solver.enqueue(1,-1));assert(solver.propagate()==-1);
+            solver.trail_lim_.push_back(solver.trail_.size());assert(solver.enqueue(5,-1));
+            const auto before=solver.stats_.omega_reason_work;
+            std::vector<int> learnt{-5,-3,-4,-1};
+            solver.minimize_clause(learnt);assert((learnt==std::vector<int>{-5,-1}));
+            assert(solver.stats_.omega_reason_work-before<=ReasonClosure::limit);
+            assert(solver.stats_.omega_reason_removed==static_cast<std::uint64_t>(2*(repeat+1)));
+            assert(solver.stats_.omega_reason_hits>=static_cast<std::uint64_t>(repeat+1));
+            // No decision leaf may be invented after a successful proof.
+            learnt={-5,-3,-4};solver.minimize_clause(learnt);
+            assert((learnt==std::vector<int>{-5,-3,-4}));
+            solver.cancel_until(0);
+        }
+        solver.reset(6);assert(solver.stats_.omega_reason_removed==0);
+        return {-5,-1};
+    }
+    static void omega_closure_budget(){
+        ReasonClosure closure;closure.reset(6);
+        const std::vector<std::vector<int>> reasons{{-1,2},{-2,3}};
+        auto reason=[](int q){return q==-3?1:q==-2?0:-1;};
+        auto size=[&](int r){return reasons[static_cast<std::size_t>(r)].size();};
+        auto literal=[&](int r,std::size_t k){return reasons[static_cast<std::size_t>(r)][k];};
+        auto value=[](int q){return q<0?0:1;};
+        auto level=[](int){return 1;};
+        auto member=[](int q){return q==-1;};
+        std::uint64_t work=0,hits=0,budget=2;
+        assert(!closure.prove(-3,budget,work,hits,reason,size,literal,value,level,member)&&budget==0&&work==2);
+        // Retry after an incomplete active stack; completed nodes only.
+        closure.clear();budget=64;
+        assert(closure.prove(-3,budget,work,hits,reason,size,literal,value,level,member));
+        closure.clear();budget=64;
+        assert(!closure.prove(-3,budget,work,hits,reason,size,literal,value,level,[](int){return false;}));
+        closure.clear();
+    }
     static void deep_minimization(){
         SolverConfig config;config.deep_minimize=true;config.deep_minimize_budget=64;
         Solver solver(config);solver.reset(5);
@@ -571,6 +611,9 @@ int main() {
     satsolv::SolverSearchTestAccess::targets_and_reason_budget();
     satsolv::SolverSearchTestAccess::delayed_activation();
     satsolv::SolverSearchTestAccess::deep_minimization();
+    const auto omega_witness=satsolv::SolverSearchTestAccess::omega_closure_witness();
+    assert(rup({{-1,2},{-2,3},{-2,4},{-5,-3,-4,-1,6},{-5,-3,-4,-1,-6}},omega_witness,6));
+    satsolv::SolverSearchTestAccess::omega_closure_budget();
     satsolv::SolverSearchTestAccess::root_probing();
     satsolv::SolverSearchTestAccess::literal_cache_invariants();
     satsolv::SolverSearchTestAccess::propagation_assignment_equivalence();
