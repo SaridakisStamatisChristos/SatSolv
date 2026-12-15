@@ -41,6 +41,10 @@ class PackedSolver {
     // Clause c occupies [off[c],off[c+1]); the two watch nodes
     // are 2*c and 2*c+1. No per-clause/per-literal allocations.
     std::vector<U> off_{0},heads_,next_,cuts_;
+    // Optional sidecar: exact opposite watch encoded as literal index.
+    // The high bit marks binary clauses; index is < 2^31 by parser contract.
+    static constexpr U binary_tag=U{1}<<31;
+    std::vector<U> watch_cache_;
     std::vector<int> lits_,reason_,level_,trail_;
     std::vector<std::int8_t> value_,phase_;
     std::vector<std::uint8_t> seen_;
@@ -58,6 +62,14 @@ class PackedSolver {
     static int var(int l) noexcept {return l<0?-l:l;}
     static std::size_t vi(int l) noexcept {return static_cast<std::size_t>(var(l));}
     static std::size_t idx(int l) noexcept {return 2*(vi(l)-1)+static_cast<std::size_t>(l<0);}
+    static U cache_word(int other,bool binary) noexcept {
+        return static_cast<U>(idx(other))|(binary?binary_tag:U{0});
+    }
+    static int cache_literal(U word) noexcept {
+        const U index=word&~binary_tag;
+        const int v=static_cast<int>(index/2+1);
+        return (index&1U)?-v:v;
+    }
     bool expired() const {return cfg_.time_limit_seconds>0&&std::chrono::duration<double>(Clock::now()-start_).count()>=cfg_.time_limit_seconds;}
     bool poll(){return (++ticks_&8191U)==0&&expired();}
     int val(int l) const noexcept {
@@ -99,9 +111,10 @@ class PackedSolver {
         level_[v]=depth();reason_[v]=why;trail_.push_back(l);
         stats_.max_trail=std::max(stats_.max_trail,trail_.size());return true;
     }
-    template<class T> static void reserve_more(std::vector<T>& a,std::size_t extra){
+    template<class T> void reserve_more(std::vector<T>& a,std::size_t extra){
         const auto need=a.size()+extra;
         if(need>a.capacity()){
+            PhaseScope allocation_phase(*this,ProfilePhase::Allocation);
             const auto slack=std::max<std::size_t>(1024,a.capacity()/4);
             a.reserve(std::max(need,a.capacity()+slack));
         }
@@ -116,6 +129,11 @@ class PackedSolver {
         lits_.insert(lits_.end(),row.begin(),row.end());
         off_.push_back(static_cast<U>(lits_.size()));
         next_.push_back(nil);next_.push_back(nil);
+        if(cfg_.omega_compact_watch_cache){
+            reserve_more(watch_cache_,2);
+            watch_cache_.push_back(row.size()>=2?cache_word(row[1],row.size()==2):nil);
+            watch_cache_.push_back(row.size()>=2?cache_word(row[0],row.size()==2):nil);
+        }
         if(row.size()>=2)for(U slot=0;slot<2;++slot){
             const U node=2*c+slot;const auto i=idx(row[slot]);
             next_[node]=heads_[i];heads_[i]=node;
@@ -130,8 +148,12 @@ class PackedSolver {
         trail_.reserve(count);cuts_.reserve(count);
         const auto reserve=std::min<std::size_t>(static_cast<std::size_t>(clauses),50000000);
         const auto slack=std::min<std::size_t>(2000000,std::max<std::size_t>(1024,reserve/16));
-        off_.reserve(reserve+slack+1);next_.reserve(2*(reserve+slack));
-        lits_.reserve(3*reserve+4*slack);
+        {
+            PhaseScope allocation_phase(*this,ProfilePhase::Allocation);
+            off_.reserve(reserve+slack+1);next_.reserve(2*(reserve+slack));
+            lits_.reserve(3*reserve+4*slack);
+            if(cfg_.omega_compact_watch_cache)watch_cache_.reserve(2*(reserve+slack));
+        }
         if(cfg_.seed!=1)for(int v=1;v<=n_;++v)phase_[static_cast<std::size_t>(v)]=static_cast<std::int8_t>(mix(cfg_.seed^static_cast<std::uint64_t>(v))&1U);
     }
     static bool space(char c) noexcept {return c==' '||c=='\t'||c=='\r'||c=='\n';}
@@ -196,9 +218,11 @@ class PackedSolver {
     }
     // Conflict id; -1 is fixed point, -2 is a deadline.
     int propagate(){
-        return cfg_.profile_core?propagate_impl<true>():propagate_impl<false>();
+        if(cfg_.omega_compact_watch_cache)
+            return cfg_.profile_core?propagate_impl<true,true>():propagate_impl<false,true>();
+        return cfg_.profile_core?propagate_impl<true,false>():propagate_impl<false,false>();
     }
-    template<bool Profile> int propagate_impl(){
+    template<bool Profile,bool Cache> int propagate_impl(){
         PhaseScope scope(*this,ProfilePhase::Propagation);
         while(q_<trail_.size()){
             if(poll())return -2;
@@ -206,18 +230,40 @@ class PackedSolver {
             U* link=&heads_[idx(false_lit)];
             while(*link!=nil){
                 if(poll())return -2;
-                const U node=*link,c=node/2,slot=node&1U,begin=off_[c],end=off_[c+1];
-                if constexpr(Profile){
-                    ++stats_.watch_visits;
-                    if(end-begin==2)++stats_.binary_edges_scanned;
+                const U node=*link,c=node/2,slot=node&1U;
+                int b=0;
+                if constexpr(Cache){
+                    const U word=watch_cache_[node];
+                    b=cache_literal(word);
+                    const bool binary=(word&binary_tag)!=0;
+                    if constexpr(Profile){
+                        ++stats_.watch_visits;
+                        if(binary)++stats_.binary_edges_scanned;
+                    }
+                    if(val(b)==1){
+                        if constexpr(Profile){++stats_.blocker_hits;++stats_.compact_cached_hits;}
+                        link=&next_[node];continue;
+                    }
+                    if(binary){
+                        if constexpr(Profile)++stats_.compact_cached_binary;
+                        if(!enqueue(b,static_cast<int>(c)))return static_cast<int>(c);
+                        link=&next_[node];continue;
+                    }
                 }
-                const U watched=begin+slot,other=begin+(slot^1U);
-                const int b=lits_[other];
-                if(val(b)==1){if constexpr(Profile)++stats_.blocker_hits;link=&next_[node];continue;}
+                const U begin=off_[c],end=off_[c+1],watched=begin+slot;
+                if constexpr(!Cache){
+                    if constexpr(Profile){
+                        ++stats_.watch_visits;
+                        if(end-begin==2)++stats_.binary_edges_scanned;
+                    }
+                    b=lits_[begin+(slot^1U)];
+                    if(val(b)==1){if constexpr(Profile)++stats_.blocker_hits;link=&next_[node];continue;}
+                }
                 U k=begin+2;
                 while(k<end&&val(lits_[k])==0){++k;if(poll())return -2;}
                 if(k<end){
                     std::swap(lits_[watched],lits_[k]);
+                    if constexpr(Cache)watch_cache_[node^1U]=cache_word(lits_[watched],false);
                     *link=next_[node];const auto i=idx(lits_[watched]);
                     next_[node]=heads_[i];heads_[i]=node;
                 }else{
@@ -332,7 +378,7 @@ class PackedSolver {
         if(off_.front()!=0||off_.back()!=lits_.size()||
            count<original_end_||off_[original_end_]!=original_literals_||
            quality_.size()!=count-original_end_||next_.size()!=2*count||
-           q_>trail_.size())
+           (cfg_.omega_compact_watch_cache&&watch_cache_.size()!=next_.size())||q_>trail_.size())
             throw std::logic_error("compact GC database shape");
         std::vector<std::uint8_t> visited(next_.size(),0);
         for(std::size_t c=0;c<count;++c)
@@ -345,6 +391,8 @@ class PackedSolver {
                 const U c=node/2,slot=node&1U;
                 if(off_[c+1]-off_[c]<2||idx(lits_[off_[c]+slot])!=h)
                     throw std::logic_error("compact GC watch identity");
+                if(cfg_.omega_compact_watch_cache&&watch_cache_[node]!=cache_word(lits_[off_[c]+(slot^1U)],off_[c+1]-off_[c]==2))
+                    throw std::logic_error("compact GC cache identity");
             }
         }
         for(std::size_t c=0;c<count;++c){
@@ -428,8 +476,11 @@ class PackedSolver {
             std::fill(heads_.begin(),heads_.end(),nil);
             next_.resize(2*static_cast<std::size_t>(write));
             std::fill(next_.begin(),next_.end(),nil);
+            if(cfg_.omega_compact_watch_cache)watch_cache_.assign(next_.size(),nil);
             for(U c=0;c<write;++c)if(off_[c+1]-off_[c]>=2)for(U slot=0;slot<2;++slot){
                 const U node=2*c+slot;const auto i=idx(lits_[off_[c]+slot]);
+                if(cfg_.omega_compact_watch_cache)
+                    watch_cache_[node]=cache_word(lits_[off_[c]+(slot^1U)],off_[c+1]-off_[c]==2);
                 next_[node]=heads_[i];heads_[i]=node;
             }
             ++stats_.compact_gc_cycles;stats_.deleted_learnt_clauses+=remove;stats_.compact_gc_literals+=saved;
@@ -493,7 +544,8 @@ class PackedSolver {
                 for(int v=1;v<=n_;++v)out.model.push_back(value_[static_cast<std::size_t>(v)]==1?v:-v);
             }
         }
-        stats_.compact_storage_bytes=
+        stats_.compact_cache_bytes=sizeof(U)*watch_cache_.capacity();
+        stats_.compact_storage_bytes=stats_.compact_cache_bytes+
             sizeof(U)*(off_.capacity()+heads_.capacity()+next_.capacity()+cuts_.capacity())+
             sizeof(int)*(lits_.capacity()+reason_.capacity()+level_.capacity()+trail_.capacity())+
             value_.capacity()+phase_.capacity()+seen_.capacity()+
@@ -511,7 +563,7 @@ class PackedSolver {
     }
 public:
     explicit PackedSolver(const SolverConfig& cfg):cfg_(cfg){
-        stats_.compact_path=1;next_gc_clauses_=cfg.compact_gc_clauses;
+        stats_.compact_path=1;stats_.compact_watch_cache=cfg.omega_compact_watch_cache?1U:0U;next_gc_clauses_=cfg.compact_gc_clauses;
         if(!next_gc_clauses_||next_gc_clauses_>clause_cap_)throw std::invalid_argument("invalid compact GC interval");
     }
     SolveOutput solve(const std::filesystem::path& input,const std::optional<std::filesystem::path>& proof) try {

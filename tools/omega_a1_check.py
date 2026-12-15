@@ -14,7 +14,7 @@ from proof_formats import verify_native_unsat
 COUNTERS = ('conflicts','decisions','propagations','restarts','learnt_clauses',
             'deleted_learnt_clauses','max_trail','proof_bytes')
 PHASES = {'setup','propagation','analysis','backtrack','reduction','compaction',
-          'branch','insert','proof','inprocessing','heuristics','other','finalization'}
+          'branch','insert','proof','inprocessing','heuristics','other','finalization','preprocessing','local_search','allocation'}
 
 def cpu():
     r=resource.getrusage(resource.RUSAGE_CHILDREN)

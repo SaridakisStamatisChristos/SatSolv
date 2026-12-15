@@ -1378,8 +1378,13 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     }
     if(parity.refuted){
         if(proof_.is_open())proof_.close();
-        proof_.clear();proof_enabled_=false;reset(formula.variables);
-        if(config_.profile_core)profile_last_=start_time_;
+        proof_.clear();proof_enabled_=false;
+        const auto pre_end=config_.profile_core?std::chrono::steady_clock::now():start_time_;
+        reset(formula.variables);
+        if(config_.profile_core){
+            profile_last_=pre_end;
+            stats_.profile_ns[static_cast<std::size_t>(ProfilePhase::Preprocessing)]=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(pre_end-start_time_).count());
+        }
         stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
         stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_collapsed_pairs=parity.collapsed_pairs;stats_.parity_collapsed_clauses=parity.collapsed_clauses;stats_.parity_extensions=parity.extensions;
         stats_.parity_refuted=1;stats_.parity_proof_clauses=parity.proof.size();stats_.parity_deletions=parity.deletions.size();stats_.parity_pruned_records=parity.pruned_records;
@@ -1396,6 +1401,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                 }
                 for(const auto& d:parity.deletions){(void)d;charge(5);}
             }
+            ProfileScope proof_phase(*this,ProfilePhase::Proof);
             stats_.proof_bytes=write_parity_lrat(parity,formula.clauses.size(),*proof_path);
             stats_.proof_is_lrat=true;
         }else if(proof_path){
@@ -1432,8 +1438,12 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     const Formula& bva_input = factored.applied ? factored.formula : formula;
     if (proof_.is_open()) proof_.close();
     proof_.clear(); proof_enabled_ = false;
+    const auto pre_end=config_.profile_core?std::chrono::steady_clock::now():start_time_;
     reset(bva_input.variables);
-    if (config_.profile_core) profile_last_ = start_time_;
+    if(config_.profile_core){
+        profile_last_=pre_end;
+        stats_.profile_ns[static_cast<std::size_t>(ProfilePhase::Preprocessing)]=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(pre_end-start_time_).count());
+    }
     stats_.parity_work=parity.work;stats_.parity_equations=parity.equations;
     stats_.parity_dependency_rows=parity.dependency_rows;stats_.parity_collapsed_pairs=parity.collapsed_pairs;stats_.parity_collapsed_clauses=parity.collapsed_clauses;
     stats_.cardinality_rows=parity.cardinality_rows;stats_.cardinality_columns=parity.cardinality_columns;stats_.cardinality_kind=parity.cardinality_kind;
@@ -1459,6 +1469,8 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
     StrengthenResult strengthened;
     std::vector<double> initial_activity;
     const Formula* input = &bva_input;
+    {
+    ProfileScope preprocessing_phase(*this,ProfilePhase::Preprocessing);
     if (config_.congruence) {
         congruent = simplify_congruence(*input, config_.congruence_budget,
             [this](const std::vector<int>& clause) { log_clause(clause); },
@@ -1532,6 +1544,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             for (const auto& e : simplified.eliminations) decision_enabled_[static_cast<std::size_t>(e.variable)] = 0;
         }
     }
+    }
     std::size_t initial_literals = 0;
     for (const auto& clause : input->clauses) {
         if (clause.size() > std::numeric_limits<std::size_t>::max() - initial_literals) {
@@ -1539,8 +1552,11 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
         }
         initial_literals += clause.size();
     }
-    literal_arena_.reserve(initial_literals + initial_literals / 4 + 1024);
-    clauses_.reserve(input->clauses.size() + 1024);
+    {
+        ProfileScope allocation_phase(*this,ProfilePhase::Allocation);
+        literal_arena_.reserve(initial_literals + initial_literals / 4 + 1024);
+        clauses_.reserve(input->clauses.size() + 1024);
+    }
 
     for (const auto& clause : input->clauses) {
         const int cid = add_clause(clause, false);
@@ -1587,7 +1603,10 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
             std::uint64_t x_next_walk_decisions=std::numeric_limits<std::uint64_t>::max();
             double x_walk_seconds=0.0;
             const double x_time_cap=config_.time_limit_seconds>0?std::min(12.0,0.20*config_.time_limit_seconds):12.0;
-            if(config_.x_cooperate && config_.local_walk && config_.walk_budget)x_walk.emplace(formula,config_.seed);
+            if(config_.x_cooperate && config_.local_walk && config_.walk_budget){
+                ProfileScope lane(*this,ProfilePhase::LocalSearch);
+                x_walk.emplace(formula,config_.seed);
+            }
             std::uint64_t next_split=config_.split_probe_start?config_.split_probe_start:200000;
 
             while (true) {
@@ -1600,7 +1619,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                    (stats_.conflicts>=x_next_walk || (config_.x_walk_decision_gap && stats_.walk_attempts && stats_.decisions>=x_next_walk_decisions)) &&
                    x_walk_seconds<x_time_cap && x_walk->work()<config_.walk_budget){
                     if(stats_.conflicts<x_next_walk)++stats_.x_decision_triggers;
-                    ProfileScope lane(*this,ProfilePhase::Heuristics);
+                    ProfileScope lane(*this,ProfilePhase::LocalSearch);
                     const auto now=std::chrono::steady_clock::now();
                     const auto remaining=config_.walk_budget-x_walk->work();
                     const auto burst=std::min(remaining,std::max<std::uint64_t>(1,config_.walk_budget/8));
@@ -1641,7 +1660,7 @@ SolveOutput Solver::solve(const Formula& formula, const std::optional<std::files
                     const double elapsed=std::chrono::duration<double>(now-start_time_).count();
                     if(config_.walk_tick_trigger||stats_.conflicts>=config_.walk_start_conflicts||
                        (config_.time_limit_seconds>0&&elapsed>=0.75*config_.time_limit_seconds)){
-                        ProfileScope lane(*this,ProfilePhase::Heuristics);
+                        ProfileScope lane(*this,ProfilePhase::LocalSearch);
                         ++stats_.walk_attempts;
                         stats_.walk_trigger_conflicts=stats_.conflicts;
                         stats_.walk_trigger_kind=config_.walk_tick_trigger?3U:(stats_.conflicts>=config_.walk_start_conflicts?1U:2U);

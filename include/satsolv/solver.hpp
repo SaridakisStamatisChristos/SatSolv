@@ -27,11 +27,11 @@ enum class SolveResult { Sat, Unsat, Unknown };
 struct ProofBudgetExceeded {};
 enum class ProfilePhase : std::size_t {
     Setup, Propagation, Analysis, Backtrack, Reduction, Compaction,
-    Branch, Insert, Proof, Inprocessing, Heuristics, Other, Finalization, Count
+    Branch, Insert, Proof, Inprocessing, Heuristics, Other, Finalization, Preprocessing, LocalSearch, Allocation, Count
 };
 inline constexpr std::array<const char*, static_cast<std::size_t>(ProfilePhase::Count)> profile_names{
     "setup", "propagation", "analysis", "backtrack", "reduction", "compaction",
-    "branch", "insert", "proof", "inprocessing", "heuristics", "other", "finalization"
+    "branch", "insert", "proof", "inprocessing", "heuristics", "other", "finalization", "preprocessing", "local_search", "allocation"
 };
 
 enum class ReductionSchedule : std::uint8_t { Fixed, Linear, Sqrt, Linear3000 };
@@ -55,6 +55,7 @@ struct SolverConfig {
     bool simplify = false;
     bool telemetry = false;
     bool profile_core = false;
+    bool omega_compact_watch_cache = false;
     bool congruence = true;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
@@ -120,6 +121,7 @@ struct SolverConfig {
 
 struct SolverStats {
     double solve_seconds = 0.0;
+    std::uint64_t compact_watch_cache=0, compact_cache_bytes=0, compact_cached_hits=0, compact_cached_binary=0;
     std::uint64_t compact_path=0, compact_input_clauses=0, compact_input_literals=0, compact_storage_bytes=0, compact_lucky_attempts=0, compact_lucky_success=0;
     std::uint64_t compact_gc_cycles=0, compact_gc_literals=0, compact_minimized_literals=0, compact_storage_stop=0, proof_budget_stop=0;
     std::uint64_t hybrid_route=0, hybrid_estimated_bytes=0, compact_parse_ns=0, compact_probe_ns=0;
