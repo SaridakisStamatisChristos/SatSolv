@@ -34,7 +34,8 @@
         "src/compact_solver.cpp opt-in exact opposite watch sidecar",
         "tools/omega_a2_check.py focused trace falsification",
         "Compact 309 release + 85 sanitizer exact pairs, Windows build PASS; run 49444234198 artifacts 16835361828,16834749060",
-        "OMEGA-A2-002 general indexed watch candidate and independent trace tests"
+        "OMEGA-A2-002 general indexed watch candidate and independent trace tests",
+        "OMEGA-A2-003 matched general training screen preregistered, exact source and prior CNF pins"
       ],
       "obligations": [
         "Observe general indexed candidate focused CI",
