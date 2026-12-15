@@ -22,6 +22,7 @@ std::uint64_t seed_hash(std::uint64_t x) noexcept {
 
 
 Solver::Solver(SolverConfig config) : config_(config) {
+    if(config_.omega_chrono_replay&&!config_.chronological)throw std::invalid_argument("incremental replay requires chronological backtracking");
     if(config_.omega_indexed_watches&&!config_.literal_cache)throw std::invalid_argument("indexed watches require literal cache");
     if(config_.modern_reduction!=ReductionSchedule::Fixed){
         if(config_.rank_lbd||config_.fixed_lbd_tier||config_.x_retention||config_.recent_use)
@@ -113,6 +114,8 @@ void Solver::reset(int variables) {
     stats_.omega_indexed_watches=config_.omega_indexed_watches?1U:0U;
     stats_.omega_analysis=config_.omega_analysis?1U:0U;
     stats_.omega_reason_closure=config_.omega_reason_closure?1U:0U;
+    stats_.omega_chrono_replay=config_.omega_chrono_replay?1U:0U;
+    omega_replay_epoch_=1;omega_replay_checkpoints_.clear();
     x_search_ = {};
     next_reduce_=config_.modern_reduction==ReductionSchedule::Fixed?static_cast<std::uint64_t>(config_.reduce_interval):reduction_gap(config_.modern_reduction,0);
     if(config_.modern_reduction!=ReductionSchedule::Fixed)stats_.next_reduction=next_reduce_;
@@ -231,6 +234,8 @@ int Solver::add_clause(const std::vector<int>& input, bool learnt, int lbd) {
         throw std::length_error("clause too large");
     }
 
+    // New constraints may have false watches inside a formerly closed prefix.
+    if(config_.omega_chrono_replay)omega_replay_barrier();
     const int cid = static_cast<int>(clauses_.size());
     Clause clause;
     clause.offset = literal_arena_.size();
@@ -318,7 +323,50 @@ void Solver::enqueue_unassigned(int lit, int reason) {
     else enqueue_unassigned_impl<false>(lit, reason);
 }
 
-int Solver::propagate() {
+// A checkpoint witnesses a complete ordinary BCP fixed point at its
+// decision depth and clause generation. Every assignment in its prefix
+// survives a later chronological backtrack to that depth. A live clause
+// not satisfied at the checkpoint cannot acquire a new watch on one of
+// those permanently false literals: relocation requires a nonfalse literal.
+// A newly attached/strengthened clause is the exception, so invalidate the
+// generation on insertion or reconstruction. Deletion and ID relocation
+// alone do not add constraints or move watched literals.
+void Solver::omega_replay_barrier() noexcept {
+    if(omega_replay_checkpoints_.empty())return;
+    if(++omega_replay_epoch_==0){omega_replay_checkpoints_.clear();omega_replay_epoch_=1;}
+    ++stats_.omega_replay_invalidations;
+}
+void Solver::omega_record_fixed_point(){
+    if(probing_||vivify_ignored_>=0||root_unsat_||qhead_!=trail_.size())return;
+    const auto depth=static_cast<std::size_t>(decision_level());
+    if(depth>=omega_replay_depth_limit_)return;
+    if(omega_replay_checkpoints_.size()<=depth)omega_replay_checkpoints_.resize(depth+1);
+    omega_replay_checkpoints_[depth]={omega_replay_epoch_,trail_.size()};
+    ++stats_.omega_replay_checkpoints;
+    stats_.omega_replay_workspace_bytes=omega_replay_checkpoints_.capacity()*sizeof(ReplayCheckpoint);
+}
+std::size_t Solver::omega_replay_prefix(int level,std::size_t boundary){
+    const auto depth=static_cast<std::size_t>(level);
+    std::size_t prefix=0;
+    if(!probing_&&vivify_ignored_<0&&depth<omega_replay_checkpoints_.size()){
+        const auto checkpoint=omega_replay_checkpoints_[depth];
+        if(checkpoint.epoch==omega_replay_epoch_&&checkpoint.prefix<=boundary)
+            prefix=checkpoint.prefix;
+    }
+    // A departed decision depth can never certify a later different branch.
+    if(omega_replay_checkpoints_.size()>depth+1)omega_replay_checkpoints_.resize(depth+1);
+    if(prefix){++stats_.omega_replay_uses;stats_.omega_replay_skipped+=prefix;}
+    else ++stats_.omega_replay_fallbacks;
+    return prefix;
+}
+
+int Solver::propagate(){
+    const int result=propagate_dispatch();
+    if(config_.omega_chrono_replay&&result==-1)omega_record_fixed_point();
+    return result;
+}
+
+int Solver::propagate_dispatch() {
     // All dispatch stays outside watched-literal loops. The historical
     // kernel has neither tick updates nor a tick flag branch in its body.
     if(config_.omega_indexed_watches){
@@ -762,6 +810,7 @@ void Solver::cancel_until(int level) {
     if (decision_level() <= level) return;
     const std::size_t target = trail_lim_[static_cast<std::size_t>(level)];
     const bool chronological=config_.chronological;
+    const auto replay=(chronological&&config_.omega_chrono_replay)?omega_replay_prefix(level,target):0;
     for (std::size_t i = trail_.size(); i > target; --i) {
         const int lit = trail_[i - 1];
         const int v = var(lit);
@@ -792,8 +841,9 @@ void Solver::cancel_until(int level) {
     trail_.resize(kept);
     if (config_.target_phases) target_shared_prefix_ = std::min(target_shared_prefix_, target);
     trail_lim_.resize(static_cast<std::size_t>(level));
-    // Revisit retained false watches after high-level blockers disappear.
-    qhead_ = chronological?0:std::min(qhead_, trail_.size());
+    // Revisit every retained event after the certified fixed prefix.
+    // Default and invalidated candidate generations replay from zero.
+    qhead_ = chronological?replay:std::min(qhead_, trail_.size());
     if(config_.vmtf)vmtf_cursor_=vmtf_head_;
 }
 

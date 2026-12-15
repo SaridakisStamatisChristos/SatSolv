@@ -146,6 +146,7 @@ void usage(std::ostream& os) {
           "  --omega-indexed-watches       experimental general-lane indexed watches\n"
           "  --omega-analysis             experimental exact UIP scan kernel\n"
           "  --omega-reason-closure       bounded memoized reason minimization\n"
+          "  --omega-chrono-replay        incremental replay (requires chronological general lane)\n"
           "  --stats              print human-readable statistics\n"
           "  --stats-json <path>  write stable JSON statistics\n"
           "  --version            print version\n"
@@ -258,6 +259,13 @@ void write_stats_json(const std::filesystem::path& path,
         << "  \"omega_indexed_watches\": " << s.omega_indexed_watches << ",\n"
         << "  \"omega_analysis\": " << s.omega_analysis << ",\n"
         << "  \"omega_reason_closure\": " << s.omega_reason_closure << ",\n"
+        << "  \"omega_chrono_replay\": " << s.omega_chrono_replay << ",\n"
+        << "  \"omega_replay_skipped\": " << s.omega_replay_skipped << ",\n"
+        << "  \"omega_replay_uses\": " << s.omega_replay_uses << ",\n"
+        << "  \"omega_replay_fallbacks\": " << s.omega_replay_fallbacks << ",\n"
+        << "  \"omega_replay_invalidations\": " << s.omega_replay_invalidations << ",\n"
+        << "  \"omega_replay_checkpoints\": " << s.omega_replay_checkpoints << ",\n"
+        << "  \"omega_replay_workspace_bytes\": " << s.omega_replay_workspace_bytes << ",\n"
         << "  \"omega_reason_work\": " << s.omega_reason_work << ",\n"
         << "  \"omega_reason_attempts\": " << s.omega_reason_attempts << ",\n"
         << "  \"omega_reason_removed\": " << s.omega_reason_removed << ",\n"
@@ -375,6 +383,7 @@ int main(int argc, char** argv) {
             std::string arg = argv[i];
             if (arg == "--help") { usage(std::cout); return 0; }
             if (arg == "--version") { std::cout << "SatSolv 0.3.0\n"; return 0; }
+            if (arg == "--omega-chrono-replay") { config.omega_chrono_replay=true; continue; }
             if (arg == "--omega-analysis") { config.omega_analysis=true; continue; }
             if (arg == "--omega-reason-closure") { config.omega_reason_closure=true; continue; }
             if (arg == "--omega-indexed-watches") { config.omega_indexed_watches=true; continue; }
@@ -537,6 +546,7 @@ int main(int argc, char** argv) {
         }else if(modern_options){
             std::cerr<<"c modern CDCL features skipped: memory-admitted Compact route\n";
         }
+        if(config.omega_chrono_replay&&(compact||!config.chronological))throw std::invalid_argument("incremental replay requires chronological general lane");
         if(config.omega_indexed_watches&&compact&&!hybrid)throw std::invalid_argument("indexed watches require general lane or Hybrid");
         if(config.omega_compact_watch_cache&&!compact&&!hybrid)throw std::invalid_argument("watch cache requires Compact or Hybrid");
         // Profiling is diagnostic only and available in both native lanes.

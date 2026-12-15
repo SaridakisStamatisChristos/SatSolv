@@ -59,6 +59,7 @@ struct SolverConfig {
     bool omega_compact_watch_cache = false;
     bool omega_indexed_watches = false;
     bool omega_analysis = false, omega_reason_closure = false;
+    bool omega_chrono_replay = false;
     bool congruence = true;
     bool watched_vivify = false;
     bool bounded_eliminate = false;
@@ -125,6 +126,8 @@ struct SolverConfig {
 struct SolverStats {
     double solve_seconds = 0.0;
     std::uint64_t omega_indexed_watches=0, omega_analysis=0, omega_reason_closure=0;
+    std::uint64_t omega_chrono_replay=0, omega_replay_skipped=0, omega_replay_uses=0,
+        omega_replay_fallbacks=0, omega_replay_invalidations=0, omega_replay_checkpoints=0, omega_replay_workspace_bytes=0;
     std::uint64_t omega_reason_work=0, omega_reason_attempts=0, omega_reason_removed=0,
         omega_reason_hits=0, omega_reason_budget_stops=0, omega_reason_workspace_bytes=0;
     std::uint64_t compact_watch_cache=0, compact_cache_bytes=0, compact_cached_hits=0, compact_cached_binary=0;
@@ -272,6 +275,13 @@ private:
     std::vector<int> trail_;
     std::vector<std::size_t> trail_lim_;
     std::size_t qhead_ = 0;
+    struct ReplayCheckpoint { std::uint64_t epoch=0; std::size_t prefix=0; };
+    static constexpr std::size_t omega_replay_depth_limit_=65536;
+    std::uint64_t omega_replay_epoch_=1;
+    std::vector<ReplayCheckpoint> omega_replay_checkpoints_;
+    void omega_replay_barrier() noexcept;
+    void omega_record_fixed_point();
+    std::size_t omega_replay_prefix(int level,std::size_t boundary);
     std::vector<double> activity_;
     std::vector<std::uint64_t> heap_rank_;
     std::vector<std::uint8_t> decision_enabled_;
@@ -375,6 +385,7 @@ private:
     LocalWalkResult reduced_walk(const Formula&,const SimplifyResult&,const SimplifyResult&,const CongruenceResult&,
                                  const std::function<bool()>&,const std::function<bool()>&);
     int propagate();
+    int propagate_dispatch();
     int propagate_budgeted();
     template<bool Vivifying, bool Fast = false, bool Cached = false, bool CountTicks = false, bool NoTelemetry = false, bool Indexed = false> int propagate_impl();
     int vivify_database(std::uint64_t budget);

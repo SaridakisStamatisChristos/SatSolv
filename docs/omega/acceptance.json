@@ -54,20 +54,30 @@
         "OMEGA-A3-002 bounded memoized reason closure shared header; independent RUP witness and budget/reuse tests",
         "tools/omega_a3_check.py exact trace and independent certificate matrix",
         "Focused sanitizer job 152337107291 PASS: 92 exact pairs, 276 certified observations, 66 extra literals removed, 50 memo hits; artifact 16852996738",
-        "OMEGA-A3-003 28 fresh family representatives and four-arm ablation preregistered"
+        "OMEGA-A3-003 28 fresh family representatives and four-arm ablation preregistered",
+        "A3 focused run 49484905314 all jobs green: release 260 pairs/780 observations, sanitizer 92/276, native 10/10, Windows PASS; artifacts 16853890434,16852996738",
+        "A3 28-family screen run 49485387848 launched, source pinned"
       ],
       "obligations": [
-        "Observe native correctness and sanitizer CI",
-        "Measure isolated analysis and closure performance/learned quality, including A2 interaction",
-        "Qualification without paired losses or resource violations"
+        "Observe and analyze 28-family ablation, including losses and censored data",
+        "Measure isolated analysis and closure gains; stronger Hybrid/Modern workload evidence",
+        "Full qualification without paired losses/resource violations"
       ]
     },
     {
       "id": "A4",
       "name": "Incremental chronological propagation",
-      "state": "OPEN",
-      "evidence": [],
-      "obligations": []
+      "state": "PARTIAL",
+      "evidence": [
+        "OMEGA-A4-001 conservative epoch-scoped chronological replay frontier",
+        "Native fixed-point oracle and randomized differential tests in tests/test_modern.cpp",
+        "tools/omega_a4_check.py independent native certificate matrix"
+      ],
+      "obligations": [
+        "Observe correctness and sanitizer CI",
+        "Measure skipped events and matched performance",
+        "Further dependency-aware replay optimization and qualification"
+      ]
     },
     {
       "id": "A5",

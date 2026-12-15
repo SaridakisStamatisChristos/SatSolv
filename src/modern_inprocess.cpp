@@ -69,6 +69,7 @@ int Solver::root_inprocess(std::vector<Elimination>& extension){
     stats_.elimination_attempts+=reduced.elimination_attempts;
     stats_.tautological_resolvents+=reduced.tautological_resolvents;
     for(auto& e:reduced.eliminations)extension.push_back(std::move(e));
+    if(config_.omega_chrono_replay)omega_replay_barrier();
     clauses_.clear();learnt_ids_.clear();literal_arena_.clear();
     dead_descriptors_=dead_literals_=0;
     for(auto& w:watches_)w.clear();
